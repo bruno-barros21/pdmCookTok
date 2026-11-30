@@ -48,4 +48,8 @@ dependencies {
     androidTestImplementation(libs.androidx.espresso.core)
     androidTestImplementation(libs.androidx.junit)
     implementation("androidx.compose.material:material-icons-extended")
+    implementation("com.google.android.gms:play-services-location:21.3.0")
+    implementation(libs.androidx.activity.compose)
+implementation("androidx.hilt:hilt-navigation-compose:1.2.0")
+implementation("com.google.android.gms:play-services-location:21.3.0")
 }

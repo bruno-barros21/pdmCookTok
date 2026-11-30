@@ -214,24 +214,24 @@ class CreationViewModel @Inject constructor(
                 delay(350) // Simulação curta sem bloquear a Main Thread
 
                 _uiState.update { current ->
-                    current.copy(
-                        isPosting = false,
-                        publishedRecipesSession = listOf(payload) + current.publishedRecipesSession,
-                        // Limpa o formulário após publicação bem-sucedida
-                        selectedMedia = null,
-                        title = "",
-                        description = "",
-                        curiosities = "",
-                        prepTimeMinutesInput = "30",
-                        servingsInput = "2",
-                        difficulty = RecipeDifficultyOption.MEDIUM,
-                        ingredients = listOf(DraftIngredient()),
-                        preparationSteps = listOf(DraftPreparationStep()),
-                        userMessage = "Receita \"${payload.title}\" publicada em \"Receitas Criadas\"!"
-                    )
-                }
-                onPublishSuccess(payload)
-                locationTag = ""
+    current.copy(
+        isPosting = false,
+        publishedRecipesSession = listOf(payload) + current.publishedRecipesSession,
+        selectedMedia = null,
+        title = "",
+        description = "",
+        curiosities = "",
+        prepTimeMinutesInput = "30",
+        servingsInput = "2",
+        difficulty = RecipeDifficultyOption.MEDIUM,
+        ingredients = listOf(DraftIngredient()),
+        preparationSteps = listOf(DraftPreparationStep()),
+        locationTag = "",
+        userMessage = "Receita \"${payload.title}\" publicada em \"Receitas Criadas\"!"
+    )
+    onPublishSuccess(payload) // 
+}
+                
             } catch (e: Exception) {
                 // Networking defensivo (Semana 6): nunca deixar a app crashar se o backend estiver offline
                 _uiState.update {

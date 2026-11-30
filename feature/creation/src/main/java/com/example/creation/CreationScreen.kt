@@ -1,10 +1,10 @@
 package com.example.creation
-import android.os.Build
-import androidx.compose.material.icons.filled.Share
+
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -16,6 +16,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Publish
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -40,9 +41,9 @@ fun CreationScreen(
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
 
-    // URI temporário gerado via FileProvider antes de abrir a Câmara
     var pendingPhotoUri by remember { mutableStateOf<Uri?>(null) }
     var pendingVideoUri by remember { mutableStateOf<Uri?>(null) }
+    var pendingNotificationPayload by remember { mutableStateOf<NewRecipePayload?>(null) }
 
     LaunchedEffect(state.userMessage) {
         state.userMessage?.let { msg ->
@@ -51,7 +52,7 @@ fun CreationScreen(
         }
     }
 
-    // --- 1. Galeria via Android Photo Picker (NÃO requer permissão de armazenamento - "Ask for the least") ---
+    // --- 1. Galeria via Android Photo Picker ---
     val pickPhotoLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
@@ -104,7 +105,7 @@ fun CreationScreen(
         }
     }
 
-    // --- 3. Runtime Permission Launcher para Manifest.permission.CAMERA ---
+    // --- 3. Permissão Runtime: CAMERA ---
     val cameraPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { isGranted ->
@@ -118,8 +119,7 @@ fun CreationScreen(
         }
     }
 
-    var pendingNotificationPayload by remember { mutableStateOf<NewRecipePayload?>(null) }
-
+    // --- 4. Permissão Runtime: POST_NOTIFICATIONS (Android 13+) ---
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { isGranted ->
@@ -149,7 +149,6 @@ fun CreationScreen(
         }
     }
 
-    // Fluxo completo da Semana 8: 01 Check -> 02 Explain -> 03 Request -> 04 Handle Result
     fun handleCameraAction(mediaType: MediaType) {
         val alreadyGranted = ContextCompat.checkSelfPermission(
             context,
@@ -166,7 +165,6 @@ fun CreationScreen(
                 activity,
                 Manifest.permission.CAMERA
             )
-            // Mostra rationale contextual tanto na primeira explicação como quando shouldShowRequestPermissionRationale é true
             if (shouldExplain || state.cameraPermissionState == CameraPermissionState.NOT_REQUESTED) {
                 viewModel.requestCameraWithRationale(mediaType)
             } else {
@@ -180,7 +178,6 @@ fun CreationScreen(
         topBar = {
             TopAppBar(
                 navigationIcon = {
-                    // Botão Back: volta atrás para a secção anteriormente aberta
                     IconButton(onClick = onNavigateBack) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
@@ -212,16 +209,17 @@ fun CreationScreen(
                             Text("Back")
                         }
                         Button(
-    onClick = {
-        viewModel.postRecipe(
-            onPublishSuccess = { payload ->
-                triggerPublishedNotification(payload)
-                onRecipePublished(payload)
-            }
-        )
-    },
-    enabled = !state.isPosting,
-    modifier = Modifier.weight(0.62f))
+                            onClick = {
+                                viewModel.postRecipe(
+                                    onPublishSuccess = { payload ->
+                                        triggerPublishedNotification(payload)
+                                        onRecipePublished(payload)
+                                    }
+                                )
+                            },
+                            enabled = !state.isPosting,
+                            modifier = Modifier.weight(0.62f)
+                        ) {
                             if (state.isPosting) {
                                 CircularProgressIndicator(
                                     modifier = Modifier.size(18.dp),
@@ -260,7 +258,7 @@ fun CreationScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp),
             contentPadding = PaddingValues(vertical = 12.dp)
         ) {
-            // 1. Cartão de Captura Multimédia (Foto ou Vídeo Curto via Galeria / Câmara)
+            // 1. Cartão de Captura Multimédia (Foto ou Vídeo Curto)
             item {
                 MediaCaptureCard(
                     selectedMedia = state.selectedMedia,
@@ -269,7 +267,7 @@ fun CreationScreen(
                 )
             }
 
-            // 2. Fallback visível caso o utilizador tenha recusado a permissão de Câmara
+            // 2. Fallback caso a permissão de Câmara seja recusada
             if (state.cameraPermissionState == CameraPermissionState.DENIED_WITH_FALLBACK) {
                 item {
                     CameraPermissionDeniedFallbackCard(
@@ -289,7 +287,7 @@ fun CreationScreen(
                 }
             }
 
-            // 3. Lista de erros de validação (se o utilizador tentar fazer Post incompleto)
+            // 3. Erros de validação
             if (state.validationErrors.isNotEmpty()) {
                 item {
                     Card(
@@ -338,10 +336,16 @@ fun CreationScreen(
                     onRemoveStep = { viewModel.removePreparationStep(it) }
                 )
             }
-            item{
-            RecipeLocationTagCard(locationTag = state.locationTag, onLocationTagChange = { viewModel.onLocationTagChange(it) })
+
+            // 4b. Localização da Receita via GPS (com fallback manual)
+            item {
+                RecipeLocationTagCard(
+                    locationTag = state.locationTag,
+                    onLocationTagChange = { viewModel.onLocationTagChange(it) }
+                )
             }
-            // 5. Confirmação das receitas publicadas nesta sessão ("Receitas Criadas")
+
+            // 5. Receitas publicadas nesta sessão + Partilha Externa (FileProvider + ACTION_SEND)
             if (state.publishedRecipesSession.isNotEmpty()) {
                 item {
                     Card(
@@ -367,42 +371,36 @@ fun CreationScreen(
                             }
                             Spacer(modifier = Modifier.height(6.dp))
                             state.publishedRecipesSession.forEach { published ->
-                                Text(
-                                    text = "• ${published.title} (${published.prepTimeMinutes} min • ${published.difficulty.label})",
-                                    style = MaterialTheme.typography.bodySmall
-                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = "• ${published.title} (${published.prepTimeMinutes} min • ${published.difficulty.label})",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    IconButton(
+                                        onClick = {
+                                            ExternalShareHelper.shareRecipeExternally(
+                                                context = context,
+                                                title = published.title,
+                                                description = published.description,
+                                                locationTag = published.locationTag,
+                                                mediaUriString = published.media.uriString,
+                                                mediaType = published.media.type
+                                            )
+                                        }
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Share,
+                                            contentDescription = "Partilhar Receita Externamente"
+                                        )
+                                    }
+                                }
                             }
                         }
-                        state.publishedRecipesSession.forEach { published ->
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-        Text(
-            text = "• ${published.title} (${published.prepTimeMinutes} min • ${published.difficulty.label})",
-            style = MaterialTheme.typography.bodySmall,
-            modifier = Modifier.weight(1f)
-        )
-        IconButton(
-            onClick = {
-                ExternalShareHelper.shareRecipeExternally(
-                    context = context,
-                    title = published.title,
-                    description = published.description,
-                    locationTag = published.locationTag,
-                    mediaUriString = published.media.uriString,
-                    mediaType = published.media.type
-                )
-            }
-        ) {
-            Icon(
-                imageVector = Icons.Default.Share,
-                contentDescription = "Partilhar Receita Externamente"
-            )
-        }
-    }
-}
                     }
                 }
             }
@@ -411,7 +409,7 @@ fun CreationScreen(
         }
     }
 
-    // --- BottomSheet de Escolha: Galeria vs. Câmara (Foto e Vídeo Curto) ---
+    // --- BottomSheet: Galeria vs. Câmara ---
     if (state.isMediaPickerSheetOpen) {
         MediaSourcePickerBottomSheet(
             onPickPhotoFromGallery = {
@@ -436,7 +434,7 @@ fun CreationScreen(
         )
     }
 
-    // --- Diálogo de Rationale antes do pedido de sistema de permissão CAMERA ---
+    // --- Diálogo de Rationale para CAMERA ---
     if (state.showCameraRationaleDialog) {
         val pendingType = state.pendingCameraMediaType ?: MediaType.PHOTO
         CameraPermissionRationaleDialog(
