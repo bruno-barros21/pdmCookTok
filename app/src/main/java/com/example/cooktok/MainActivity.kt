@@ -22,6 +22,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.example.cooktok.auth.AuthScreen
 import com.example.cooktok.ui.theme.CookTokTheme
 import com.example.creation.CreationScreen
 import com.example.data.notifications.CookTokNotificationHelper
@@ -41,6 +42,8 @@ private enum class CookTokDestination(
     PROFILE("profile", "Perfil", Icons.Default.Person)
 }
 
+private const val ROUTE_AUTH = "auth"
+
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
 
@@ -52,7 +55,6 @@ class MainActivity : ComponentActivity() {
         handleNotificationIntent(intent)
 
         setContent {
-            // Nota: se em ui/theme/Theme.kt o tema tiver outro nome (ex: PdmCookTokTheme), ajusta aqui
             CookTokTheme {
                 CookTokAppRoot(
                     notificationRecipeId = openedRecipeIdFromNotification.value,
@@ -85,11 +87,12 @@ private fun CookTokAppRoot(
     val currentRoute = navBackStackEntry?.destination?.route
 
     val snackbarHostState = remember { SnackbarHostState() }
-    var showAuthPlaceholderDialog by remember { mutableStateOf(false) }
+    var targetFeedRecipeId by remember { mutableStateOf<String?>(null) }
 
-    // Quando o utilizador toca numa notificação, leva-o ao Feed e confirma a receção do deep-link
+    // Quando o utilizador toca numa notificação, leva-o ao Feed focado nessa receita
     LaunchedEffect(notificationRecipeId) {
         if (notificationRecipeId != null) {
+            targetFeedRecipeId = notificationRecipeId
             navController.navigate(CookTokDestination.FEED.route) {
                 popUpTo(navController.graph.findStartDestination().id) {
                     saveState = true
@@ -97,13 +100,19 @@ private fun CookTokAppRoot(
                 launchSingleTop = true
                 restoreState = true
             }
-            snackbarHostState.showSnackbar("Aberto a partir da notificação (Receita #$notificationRecipeId)")
+            snackbarHostState.showSnackbar("Aberto a partir da notificação")
             onNotificationConsumed()
         }
     }
 
-    // Esconde a barra inferior no ecrã de Criação para não sobrepor a barra Back/Post
-    val showBottomBar = currentRoute != CookTokDestination.CREATION.route
+    val navigateToAuth: () -> Unit = {
+        navController.navigate(ROUTE_AUTH) {
+            launchSingleTop = true
+        }
+    }
+
+    val showBottomBar =
+        currentRoute != CookTokDestination.CREATION.route && currentRoute != ROUTE_AUTH
 
     Scaffold(
         modifier = Modifier.fillMaxSize(),
@@ -117,7 +126,6 @@ private fun CookTokAppRoot(
                             selected = isSelected,
                             onClick = {
                                 if (destination == CookTokDestination.CREATION) {
-                                    // Mantém o ecrã anterior no backstack para o botão "Back" voltar exatamente para ele
                                     navController.navigate(destination.route) {
                                         launchSingleTop = true
                                     }
@@ -155,7 +163,9 @@ private fun CookTokAppRoot(
             ) {
                 composable(CookTokDestination.FEED.route) {
                     FeedScreen(
-                        onNavigateToAuth = { showAuthPlaceholderDialog = true }
+                        targetRecipeId = targetFeedRecipeId,
+                        onTargetRecipeConsumed = { targetFeedRecipeId = null },
+                        onNavigateToAuth = navigateToAuth
                     )
                 }
 
@@ -165,38 +175,27 @@ private fun CookTokAppRoot(
 
                 composable(CookTokDestination.CREATION.route) {
                     CreationScreen(
-                        onNavigateBack = {
-                            navController.popBackStack()
-                        },
-                        onNavigateToAuth = { showAuthPlaceholderDialog = true },
-                        onRecipePublished = {
-                            // O utilizador permanece para poder testar a Partilha Externa ou voltar atrás
-                        }
+                        onNavigateBack = { navController.popBackStack() },
+                        onNavigateToAuth = navigateToAuth,
+                        onRecipePublished = {}
                     )
                 }
 
                 composable(CookTokDestination.PROFILE.route) {
                     ProfileScreen(
-                        onNavigateToAuth = { showAuthPlaceholderDialog = true }
+                        onNavigateToAuth = navigateToAuth
+                    )
+                }
+
+                composable(ROUTE_AUTH) {
+                    AuthScreen(
+                        onNavigateBack = { navController.popBackStack() },
+                        onAuthSuccess = {
+                            navController.popBackStack()
+                        }
                     )
                 }
             }
         }
-    }
-
-    // Diálogo temporário até implementarem o ecrã de Login/Registo real na Fase 2
-    if (showAuthPlaceholderDialog) {
-        AlertDialog(
-            onDismissRequest = { showAuthPlaceholderDialog = false },
-            title = { Text("Autenticação CookTok") },
-            text = {
-                Text("Sessão de utilizador registado (@Chef_Bruno) ativada! Na Fase 2 este fluxo ficará ligado ao ecrã de Login/Registo do user-service.")
-            },
-            confirmButton = {
-                Button(onClick = { showAuthPlaceholderDialog = false }) {
-                    Text("Continuar")
-                }
-            }
-        )
     }
 }

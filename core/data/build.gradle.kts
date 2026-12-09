@@ -30,6 +30,9 @@ dependencies {
     implementation(libs.hilt.android)
     ksp(libs.hilt.compiler)
 
+    // WorkManager para notificações em background de novos conteúdos
+    api("androidx.work:work-runtime-ktx:2.10.0")
+
     implementation(libs.androidx.appcompat)
     implementation(libs.androidx.core.ktx)
     implementation(libs.material)

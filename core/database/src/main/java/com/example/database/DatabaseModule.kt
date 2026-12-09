@@ -21,8 +21,13 @@ object DatabaseModule {
         context,
         CookTokDatabase::class.java,
         "cooktok.db"
-    ).build()
+    )
+        .fallbackToDestructiveMigration(dropAllTables = true)
+        .build()
 
     @Provides
     fun provideRecipeDao(database: CookTokDatabase): RecipeDao = database.recipeDao()
+
+    @Provides
+    fun provideFavoriteListDao(database: CookTokDatabase): FavoriteListDao = database.favoriteListDao()
 }

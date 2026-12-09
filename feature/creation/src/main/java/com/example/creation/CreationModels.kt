@@ -57,12 +57,14 @@ data class NewRecipePayload(
     val ingredients: List<DraftIngredient>,
     val preparationSteps: List<DraftPreparationStep>,
     val media: SelectedMedia,
-    val locationTag: String = ""
+    val locationTag: String = "",
+    val latitude: Double? = null,
+    val longitude: Double? = null
 )
 
 data class CreationUiState(
     /** Regra global: utilizadores sem conta não podem publicar receitas */
-    val isGuest: Boolean = false,
+    val isGuest: Boolean = true,
     /** Média selecionada (foto ou vídeo curto, vindo da Galeria ou da Câmara) */
     val selectedMedia: SelectedMedia? = null,
     /** Controla o BottomSheet que dá a escolher entre Galeria e Câmara (para foto e vídeo curto) */
@@ -92,7 +94,9 @@ data class CreationUiState(
     val isPosting: Boolean = false,
     val publishedRecipesSession: List<NewRecipePayload> = emptyList(),
     val userMessage: String? = null,
-    val locationTag: String = ""
+    val locationTag: String = "",
+    val latitude: Double? = null,
+    val longitude: Double? = null
 )
 
 val defaultCreationCategories = listOf(

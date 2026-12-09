@@ -3,6 +3,10 @@ package com.example.feed
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.RecipeRepository
+import com.example.data.SessionManager
+import com.example.data.SocialRepository
+import com.example.data.UserRepository
+import com.example.model.Comment
 import com.example.model.Recipe
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -12,28 +16,108 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import javax.inject.Inject
-import kotlin.math.abs
 
 @HiltViewModel
 class FeedViewModel @Inject constructor(
-    private val recipeRepository: RecipeRepository
+    private val recipeRepository: RecipeRepository,
+    private val userRepository: UserRepository,
+    private val socialRepository: SocialRepository,
+    private val sessionManager: SessionManager
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(FeedUiState())
     val uiState: StateFlow<FeedUiState> = _uiState.asStateFlow()
 
-    /** Cache em memória das receitas enriquecidas para preservar likes/ratings/comentários ao filtrar */
+    private var allRecipesCache: List<Recipe> = emptyList()
     private var allFeedItems: List<FeedRecipeItem> = emptyList()
+    private var myRatingsByRecipe: Map<String, Int> = emptyMap()
+    private val commentsCache = mutableMapOf<String, List<FeedComment>>()
+    private val viewedInSession = mutableSetOf<String>()
 
     init {
+        observeSession()
         observeRecipesOfflineFirst()
+        refreshFeedFromBackend()
+    }
+
+    private fun observeSession() {
+        viewModelScope.launch {
+            sessionManager.session.collect { session ->
+                _uiState.update {
+                    it.copy(
+                        isGuest = session.isGuest,
+                        currentUsername = session.username,
+                        userPreferredCategories = session.preferredCategories.toSet()
+                    )
+                }
+                if (!session.isGuest && !session.userId.isNullOrBlank()) {
+                    loadUserSocialContext(session.userId!!)
+                    refreshFeedFromBackend(userId = session.userId)
+                } else {
+                    myRatingsByRecipe = emptyMap()
+                    _uiState.update { it.copy(followedAuthorIds = emptySet()) }
+                    rebuildFeedItemsFromCache()
+                }
+            }
+        }
+    }
+
+    private fun loadUserSocialContext(userId: String) {
+        viewModelScope.launch {
+            userRepository.getFriends(userId).onSuccess { friends ->
+                val followedIds = friends.map { it.id }.toSet()
+                val feedFriends = friends.map { u ->
+                    FeedFriend(
+                        id = u.id,
+                        displayName = u.displayName,
+                        username = u.username,
+                        bio = u.bio,
+                        followersCount = u.followersCount,
+                        followingCount = u.followingCount,
+                        publishedRecipes = allRecipesCache.filter { it.authorId == u.id }
+                    )
+                }
+                _uiState.update {
+                    it.copy(
+                        followedAuthorIds = followedIds,
+                        friends = feedFriends
+                    )
+                }
+                recomputeFeedOrderAndFilters()
+            }
+        }
+        viewModelScope.launch {
+            socialRepository.getUserRatings(userId).onSuccess { ratings ->
+                myRatingsByRecipe = ratings
+                rebuildFeedItemsFromCache()
+            }
+        }
+    }
+
+    fun refreshFeedFromBackend(
+        filter: String = "recent",
+        userId: String? = sessionManager.currentSession.userId
+    ) {
+        viewModelScope.launch {
+            val result = recipeRepository.refreshFeed(filter = filter, userId = userId)
+            if (result.isFailure) {
+                _uiState.update {
+                    it.copy(
+                        isLoading = false,
+                        isOfflineFallback = true
+                    )
+                }
+            } else {
+                _uiState.update { it.copy(isOfflineFallback = false) }
+            }
+        }
     }
 
     private fun observeRecipesOfflineFirst() {
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true) }
 
-            recipeRepository.getRecipes()
+            recipeRepository.observeFeed()
                 .catch {
                     _uiState.update {
                         it.copy(
@@ -44,138 +128,51 @@ class FeedViewModel @Inject constructor(
                     }
                 }
                 .collect { recipes ->
-                    val previousById = allFeedItems.associateBy { it.recipe.id }
-                    allFeedItems = recipes.map { recipe ->
-                        val existing = previousById[recipe.id]
-                        if (existing != null) {
-                            existing.copy(recipe = recipe)
-                        } else {
-                            enrichRecipeForFeed(recipe)
-                        }
-                    }
-
-                    val friendsList = buildFriendsList(recipes)
-                    _uiState.update { state ->
-                        state.copy(
-                            isLoading = false,
-                            friends = friendsList
-                        )
-                    }
-                    recomputeFeedOrderAndFilters()
+                    allRecipesCache = recipes
+                    _uiState.update { it.copy(isLoading = false) }
+                    rebuildFeedItemsFromCache()
                 }
         }
     }
 
-    private fun enrichRecipeForFeed(recipe: Recipe): FeedRecipeItem {
-        val hash = abs(recipe.id.hashCode())
-        val (authorDisplay, authorUser) = when (recipe.authorId) {
-            "user_1" -> "Bruno Barros" to "Chef_Bruno"
-            "user_2" -> "Mariana Silva" to "mariana_cooks"
-            "user_3" -> "Tiago Mendes" to "chef_tiago"
-            "user_4" -> "Inês Costa" to "ines_pastelaria"
-            else -> "Chef CookTok" to recipe.authorId
-        }
+    private fun rebuildFeedItemsFromCache() {
+        allFeedItems = allRecipesCache.map { recipe ->
+            val ingredients = recipe.ingredients.map { ing ->
+                val qty = listOf(ing.quantity, ing.unit).filter { it.isNotBlank() }.joinToString(" ")
+                if (qty.isNotBlank()) "${ing.name} ($qty)" else ing.name
+            }.filter { it.isNotBlank() }
 
-        val category = inferCategory(recipe.title, recipe.prepTimeMinutes)
-        val rawIngredients = recipe.ingredients.map { it.name.trim() }.filter { it.isNotBlank() }
-        val ingredients = rawIngredients.ifEmpty { inferIngredientsFromTitle(recipe.title) }
-
-        val steps = listOf(
-            "Prepara e mede todos os ingredientes principais (${ingredients.take(3).joinToString(", ")}).",
-            "Cozinha em lume médio durante cerca de ${(recipe.prepTimeMinutes / 2).coerceAtLeast(5)} minutos até apurar bem os sabores.",
-            "Finaliza o empratamento, ajusta temperos a gosto e serve de imediato."
-        )
-
-        val rating = (3.7f + ((hash % 14) * 0.1f)).coerceAtMost(5.0f)
-        val ratingsCount = 18 + (hash % 95)
-        val likes = 65 + (hash % 420)
-        val views = 600 + (hash % 4800)
-
-        val initialComments = listOf(
-            FeedComment(
-                authorUsername = "mariana_cooks",
-                text = "Ficou incrível cá em casa! Recomendo muito experimentar.",
-                timestampLabel = "há 2h"
-            ),
-            FeedComment(
-                authorUsername = "chef_tiago",
-                text = "Excelente ponto de cozedura e super fácil de acompanhar.",
-                timestampLabel = "há 5h"
+            FeedRecipeItem(
+                recipe = recipe,
+                authorDisplayName = recipe.authorName.ifBlank { "Chef CookTok" },
+                authorUsername = recipe.authorUsername.ifBlank { recipe.authorId },
+                category = recipe.category.ifBlank { "Prato Principal" },
+                description = recipe.description.ifBlank {
+                    "Receita de ${recipe.title} pronta em ${recipe.durationMinutes} minutos."
+                },
+                servings = recipe.portions.coerceAtLeast(1),
+                ingredientNames = ingredients,
+                preparationSteps = recipe.steps,
+                viewsCount = recipe.viewsCount,
+                likesCount = recipe.likesCount,
+                commentsCount = maxOf(recipe.commentsCount, commentsCache[recipe.id]?.size ?: 0),
+                isLikedByMe = recipe.isLiked,
+                isFavoriteByMe = recipe.isFavorite,
+                averageRating = recipe.averageRating,
+                ratingsCount = recipe.ratingsCount,
+                myStarRating = myRatingsByRecipe[recipe.id],
+                comments = commentsCache[recipe.id] ?: emptyList()
             )
-        )
-
-        return FeedRecipeItem(
-            recipe = recipe,
-            authorDisplayName = authorDisplay,
-            authorUsername = authorUser,
-            category = category,
-            description = "Receita prática de ${recipe.title} pronta em ${recipe.prepTimeMinutes} minutos.",
-            servings = 2 + (hash % 4),
-            ingredientNames = ingredients,
-            preparationSteps = steps,
-            viewsCount = views,
-            likesCount = likes,
-            isFavoriteByMe = recipe.isFavorite,
-            averageRating = rating,
-            ratingsCount = ratingsCount,
-            comments = initialComments
-        )
-    }
-
-    private fun inferCategory(title: String, prepMinutes: Int): String {
-        val lower = title.lowercase()
-        return when {
-            "bolo" in lower || "mousse" in lower || "doce" in lower || "tarte" in lower -> "Sobremesas"
-            "lasanha" in lower || "massa" in lower || "esparguete" in lower -> "Massas"
-            prepMinutes <= 20 -> "Rápidas & Snacks"
-            "bacalhau" in lower || "francesinha" in lower || "cozido" in lower -> "Tradicional"
-            else -> "Prato Principal"
         }
+        recomputeFeedOrderAndFilters()
     }
 
-    private fun inferIngredientsFromTitle(title: String): List<String> {
-        val lower = title.lowercase()
-        val detected = mutableListOf<String>()
-        if ("frango" in lower) detected += "Frango"
-        if ("arroz" in lower) detected += "Arroz"
-        if ("lasanha" in lower) detected += listOf("Massa", "Carne Picada", "Queijo", "Tomate")
-        if ("bolo" in lower || "mousse" in lower || "doce" in lower) {
-            detected += listOf("Açúcar", "Ovo", "Chocolate", "Farinha")
+    fun onRecipeViewed(recipeId: String) {
+        if (recipeId in viewedInSession) return
+        viewedInSession.add(recipeId)
+        viewModelScope.launch {
+            recipeRepository.registerView(recipeId)
         }
-        if ("bacalhau" in lower) detected += listOf("Bacalhau", "Batata", "Azeite", "Cebola")
-        return detected.ifEmpty { listOf("Azeite", "Alho", "Cebola", "Sal q.b.") }
-    }
-
-    private fun buildFriendsList(recipes: List<Recipe>): List<FeedFriend> {
-        return listOf(
-            FeedFriend(
-                id = "user_2",
-                displayName = "Mariana Silva",
-                username = "mariana_cooks",
-                bio = "Especialista em massas frescas, lasanhas e cozinha mediterrânica.",
-                followersCount = 512,
-                followingCount = 140,
-                publishedRecipes = recipes.take(2)
-            ),
-            FeedFriend(
-                id = "user_3",
-                displayName = "Tiago Mendes",
-                username = "chef_tiago",
-                bio = "Grelhados, petiscos tradicionais e pratos rápidos do dia a dia.",
-                followersCount = 329,
-                followingCount = 210,
-                publishedRecipes = recipes.drop(2).take(2)
-            ),
-            FeedFriend(
-                id = "user_4",
-                displayName = "Inês Costa",
-                username = "ines_pastelaria",
-                bio = "Doces conventuais, sobremesas fáceis e bolos caseiros.",
-                followersCount = 890,
-                followingCount = 175,
-                publishedRecipes = recipes.takeLast(1)
-            )
-        )
     }
 
     // --- Algoritmo do CookTok + Filtros por Rating e Categoria ---
@@ -193,23 +190,25 @@ class FeedViewModel @Inject constructor(
         val sorted = when (filters.sortMode) {
             FeedSortMode.COOKTOK_ALGORITHM -> {
                 if (state.isGuest) {
-                    // Regra obrigatória para Visitantes: CookToks com maiores ratings e likes
-                    filtered.sortedByDescending { (it.averageRating * 100f) + (it.likesCount * 0.5f) }
+                    // Visitantes: ordenação por ratings, visualizações e interações
+                    filtered.sortedByDescending {
+                        (it.averageRating * 100f) + (it.viewsCount * 0.15f) + (it.likesCount * 5f)
+                    }
                 } else {
                     // Utilizadores registados: interesses/categorias + autores seguidos + rating
                     filtered.sortedByDescending { item ->
-                        val interestBonus = if (item.category in state.userPreferredCategories) 120f else 0f
-                        val followingBonus = if (item.recipe.authorId in state.followedAuthorIds) 90f else 0f
-                        interestBonus + followingBonus + (item.averageRating * 40f) + (item.likesCount * 0.2f)
+                        val interestBonus = if (item.category in state.userPreferredCategories) 150f else 0f
+                        val followingBonus = if (item.recipe.authorId in state.followedAuthorIds) 100f else 0f
+                        interestBonus + followingBonus + (item.averageRating * 40f) + (item.likesCount * 3f)
                     }
                 }
             }
             FeedSortMode.HIGHEST_RATING -> filtered.sortedByDescending { it.averageRating }
             FeedSortMode.MOST_LIKED -> filtered.sortedByDescending { it.likesCount }
-            FeedSortMode.NEWEST -> filtered.asReversed()
+            FeedSortMode.MOST_VIEWED -> filtered.sortedByDescending { it.viewsCount }
+            FeedSortMode.NEWEST -> filtered.sortedByDescending { it.recipe.createdAt }
         }
 
-        // Mantém sincronizados os modais eventualmente abertos
         val refreshedDetail = state.selectedRecipeForDetails?.let { open ->
             sorted.firstOrNull { it.recipe.id == open.recipe.id } ?: open
         }
@@ -232,49 +231,65 @@ class FeedViewModel @Inject constructor(
 
     // --- Botão Seguir Dinâmico ---
     fun toggleFollowAuthor(authorId: String, authorUsername: String) {
-        if (_uiState.value.isGuest) {
+        val userId = sessionManager.currentSession.userId
+        if (_uiState.value.isGuest || userId.isNullOrBlank()) {
             notifyGuestRestriction("seguir @$authorUsername")
             return
         }
-
-        _uiState.update { state ->
-            val alreadyFollowing = authorId in state.followedAuthorIds
-            val updated = if (alreadyFollowing) {
-                state.followedAuthorIds - authorId
-            } else {
-                state.followedAuthorIds + authorId
-            }
-            state.copy(
-                followedAuthorIds = updated,
-                userMessage = if (alreadyFollowing) {
-                    "Deixaste de seguir @$authorUsername."
-                } else {
-                    "Agora segues @$authorUsername!"
-                }
-            )
+        if (authorId == userId) {
+            _uiState.update { it.copy(userMessage = "Esta receita é tua!") }
+            return
         }
-        recomputeFeedOrderAndFilters()
+
+        val alreadyFollowing = authorId in _uiState.value.followedAuthorIds
+        viewModelScope.launch {
+            val result = if (alreadyFollowing) {
+                userRepository.unfollowUser(userId, authorId)
+            } else {
+                userRepository.followUser(userId, authorId)
+            }
+
+            result.onSuccess {
+                _uiState.update { state ->
+                    val updated = if (alreadyFollowing) {
+                        state.followedAuthorIds - authorId
+                    } else {
+                        state.followedAuthorIds + authorId
+                    }
+                    state.copy(
+                        followedAuthorIds = updated,
+                        userMessage = if (alreadyFollowing) {
+                            "Deixaste de seguir @$authorUsername."
+                        } else {
+                            "Agora segues @$authorUsername!"
+                        }
+                    )
+                }
+                loadUserSocialContext(userId)
+            }.onFailure {
+                _uiState.update {
+                    it.copy(userMessage = "Serviço de utilizadores indisponível de momento.")
+                }
+            }
+        }
     }
 
     // --- Like (Bloqueado para Visitantes) ---
     fun toggleLike(recipeId: String) {
-        if (_uiState.value.isGuest) {
+        val userId = sessionManager.currentSession.userId
+        if (_uiState.value.isGuest || userId.isNullOrBlank()) {
             notifyGuestRestriction("dar gosto nas receitas")
             return
         }
 
-        allFeedItems = allFeedItems.map { item ->
-            if (item.recipe.id == recipeId) {
-                val nowLiked = !item.isLikedByMe
-                item.copy(
-                    isLikedByMe = nowLiked,
-                    likesCount = if (nowLiked) item.likesCount + 1 else (item.likesCount - 1).coerceAtLeast(0)
-                )
-            } else {
-                item
+        viewModelScope.launch {
+            val result = socialRepository.toggleLike(recipeId, userId)
+            if (result.isFailure) {
+                _uiState.update {
+                    it.copy(userMessage = "Gosto guardado localmente (social-service offline).")
+                }
             }
         }
-        recomputeFeedOrderAndFilters()
     }
 
     // --- Favorito (Bloqueado para Visitantes) ---
@@ -284,25 +299,23 @@ class FeedViewModel @Inject constructor(
             return
         }
 
-        var message = ""
-        allFeedItems = allFeedItems.map { item ->
-            if (item.recipe.id == recipeId) {
-                val nowFav = !item.isFavoriteByMe
-                message = if (nowFav) {
-                    "\"${item.recipe.title}\" guardada nos Favoritos!"
+        val item = allFeedItems.firstOrNull { it.recipe.id == recipeId }
+        val nowFav = !(item?.isFavoriteByMe ?: false)
+        _uiState.update {
+            it.copy(
+                userMessage = if (nowFav) {
+                    "\"${item?.recipe?.title.orEmpty()}\" guardada nos Favoritos!"
                 } else {
-                    "\"${item.recipe.title}\" removida dos Favoritos."
+                    "\"${item?.recipe?.title.orEmpty()}\" removida dos Favoritos."
                 }
-                item.copy(isFavoriteByMe = nowFav)
-            } else {
-                item
-            }
+            )
         }
-        _uiState.update { it.copy(userMessage = message) }
-        recomputeFeedOrderAndFilters()
+        viewModelScope.launch {
+            recipeRepository.toggleFavorite(recipeId)
+        }
     }
 
-    // --- Avaliação 0 a 5 Estrelas (Bloqueado para Visitantes) ---
+    // --- Avaliação 0 a 5 Estrelas ---
     fun openRatingDialog(item: FeedRecipeItem) {
         if (_uiState.value.isGuest) {
             notifyGuestRestriction("avaliar receitas com estrelas")
@@ -316,43 +329,59 @@ class FeedViewModel @Inject constructor(
     }
 
     fun submitStarRating(recipeId: String, stars: Int) {
-        if (_uiState.value.isGuest) {
+        val userId = sessionManager.currentSession.userId
+        if (_uiState.value.isGuest || userId.isNullOrBlank()) {
             notifyGuestRestriction("avaliar receitas")
             return
         }
         val clamped = stars.coerceIn(0, 5)
-        allFeedItems = allFeedItems.map { item ->
-            if (item.recipe.id == recipeId) {
-                val previous = item.myStarRating
-                val currentTotalScore = item.averageRating * item.ratingsCount
-                val (newCount, newAverage) = if (previous == null) {
-                    val c = item.ratingsCount + 1
-                    c to ((currentTotalScore + clamped) / c)
-                } else {
-                    val c = item.ratingsCount.coerceAtLeast(1)
-                    c to ((currentTotalScore - previous + clamped) / c)
+        viewModelScope.launch {
+            socialRepository.rateRecipe(recipeId, userId, clamped)
+                .onSuccess { res ->
+                    myRatingsByRecipe = myRatingsByRecipe + (recipeId to res.userRating)
+                    _uiState.update {
+                        it.copy(
+                            selectedRecipeForRating = null,
+                            userMessage = "Avaliação de ${res.userRating} ★ registada!"
+                        )
+                    }
+                    rebuildFeedItemsFromCache()
                 }
-                item.copy(
-                    myStarRating = clamped,
-                    ratingsCount = newCount,
-                    averageRating = newAverage.coerceIn(0f, 5f)
-                )
-            } else {
-                item
-            }
+                .onFailure {
+                    _uiState.update {
+                        it.copy(
+                            selectedRecipeForRating = null,
+                            userMessage = "Não foi possível enviar a avaliação (social-service offline)."
+                        )
+                    }
+                }
         }
-        _uiState.update {
-            it.copy(
-                selectedRecipeForRating = null,
-                userMessage = "Avaliação de $clamped ★ registada!"
-            )
-        }
-        recomputeFeedOrderAndFilters()
     }
 
     // --- Comentários (Todos veem; apenas registados podem publicar) ---
     fun openCommentsSheet(item: FeedRecipeItem) {
-        _uiState.update { it.copy(selectedRecipeForComments = item) }
+        _uiState.update {
+            it.copy(
+                selectedRecipeForComments = item,
+                isLoadingComments = true
+            )
+        }
+        viewModelScope.launch {
+            socialRepository.getComments(item.recipe.id)
+                .onSuccess { comments ->
+                    commentsCache[item.recipe.id] = comments.map { it.toFeedComment() }
+                    _uiState.update { it.copy(isLoadingComments = false) }
+                    rebuildFeedItemsFromCache()
+                }
+                .onFailure {
+                    _uiState.update {
+                        it.copy(
+                            isLoadingComments = false,
+                            userMessage = "Comentários temporariamente indisponíveis (social-service offline)."
+                        )
+                    }
+                }
+        }
     }
 
     fun closeCommentsSheet() {
@@ -360,29 +389,51 @@ class FeedViewModel @Inject constructor(
     }
 
     fun addComment(recipeId: String, commentText: String) {
-        if (_uiState.value.isGuest) {
+        val session = sessionManager.currentSession
+        val userId = session.userId
+        if (session.isGuest || userId.isNullOrBlank()) {
             notifyGuestRestriction("escrever comentários")
             return
         }
         val clean = commentText.trim()
         if (clean.isBlank()) return
 
-        val newComment = FeedComment(
-            authorUsername = "Chef_Bruno",
-            text = clean,
-            timestampLabel = "agora"
-        )
-        allFeedItems = allFeedItems.map { item ->
-            if (item.recipe.id == recipeId) {
-                item.copy(comments = listOf(newComment) + item.comments)
-            } else {
-                item
+        viewModelScope.launch {
+            socialRepository.postComment(
+                recipeId = recipeId,
+                authorId = userId,
+                authorName = session.displayName ?: "Chef CookTok",
+                authorUsername = session.username ?: userId,
+                text = clean
+            ).onSuccess { saved ->
+                val current = commentsCache[recipeId].orEmpty()
+                commentsCache[recipeId] = listOf(saved.toFeedComment()) + current
+                rebuildFeedItemsFromCache()
+            }.onFailure {
+                _uiState.update {
+                    it.copy(userMessage = "Não foi possível publicar o comentário (social-service offline).")
+                }
             }
         }
-        recomputeFeedOrderAndFilters()
     }
 
-    // --- Caixa de Detalhes da Receita ("Ver Receita") ---
+    private fun Comment.toFeedComment(): FeedComment {
+        val minutesAgo = ((System.currentTimeMillis() - createdAt) / 60_000L).coerceAtLeast(0L)
+        val label = when {
+            minutesAgo < 1 -> "agora"
+            minutesAgo < 60 -> "há ${minutesAgo}m"
+            minutesAgo < 1440 -> "há ${minutesAgo / 60}h"
+            else -> "há ${minutesAgo / 1440}d"
+        }
+        return FeedComment(
+            id = id,
+            authorUsername = authorUsername.ifBlank { authorName },
+            text = text,
+            timestampLabel = label
+        )
+    }
+
+    // --- Detalhes da Receita ---
     fun openRecipeDetails(item: FeedRecipeItem) {
         _uiState.update { it.copy(selectedRecipeForDetails = item) }
     }
@@ -391,7 +442,7 @@ class FeedViewModel @Inject constructor(
         _uiState.update { it.copy(selectedRecipeForDetails = null) }
     }
 
-    // --- Filtros por Rating / Categoria / Ordenação ---
+    // --- Filtros ---
     fun setFilterSheetOpen(open: Boolean) {
         _uiState.update { it.copy(isFilterSheetOpen = open) }
     }
@@ -416,8 +467,32 @@ class FeedViewModel @Inject constructor(
         recomputeFeedOrderAndFilters()
     }
 
-    // --- Botão Amigos e Visualização de Perfil (Ícone "Olho") ---
+    // --- Amigos ---
     fun setFriendsSheetOpen(open: Boolean) {
+        if (open) {
+            val userId = sessionManager.currentSession.userId
+            if (!userId.isNullOrBlank()) {
+                loadUserSocialContext(userId)
+            } else {
+                // Visitantes podem consultar utilizadores registados disponíveis
+                viewModelScope.launch {
+                    userRepository.searchUsers("").onSuccess { users ->
+                        val mapped = users.map { u ->
+                            FeedFriend(
+                                id = u.id,
+                                displayName = u.displayName,
+                                username = u.username,
+                                bio = u.bio,
+                                followersCount = u.followersCount,
+                                followingCount = u.followingCount,
+                                publishedRecipes = allRecipesCache.filter { it.authorId == u.id }
+                            )
+                        }
+                        _uiState.update { it.copy(friends = mapped) }
+                    }
+                }
+            }
+        }
         _uiState.update { it.copy(isFriendsSheetOpen = open) }
     }
 
@@ -434,13 +509,36 @@ class FeedViewModel @Inject constructor(
         _uiState.update { it.copy(inspectedFriend = null) }
     }
 
-    // --- Partilha Direta de Receita com Amigo ---
+    // --- Partilha Direta de Receita com Outro Utilizador Registado ---
     fun openShareDialog(item: FeedRecipeItem) {
-        if (_uiState.value.isGuest) {
-            notifyGuestRestriction("partilhar receitas com amigos")
+        val userId = sessionManager.currentSession.userId
+        if (_uiState.value.isGuest || userId.isNullOrBlank()) {
+            notifyGuestRestriction("partilhar receitas com outros utilizadores")
             return
         }
-        _uiState.update { it.copy(selectedRecipeForShare = item) }
+        viewModelScope.launch {
+            userRepository.searchUsers("", requesterId = userId).onSuccess { users ->
+                val recipients = users.filter { it.id != userId }.map { u ->
+                    FeedFriend(
+                        id = u.id,
+                        displayName = u.displayName,
+                        username = u.username,
+                        bio = u.bio,
+                        followersCount = u.followersCount,
+                        followingCount = u.followingCount,
+                        publishedRecipes = allRecipesCache.filter { it.authorId == u.id }
+                    )
+                }
+                _uiState.update {
+                    it.copy(
+                        friends = recipients,
+                        selectedRecipeForShare = item
+                    )
+                }
+            }.onFailure {
+                _uiState.update { it.copy(selectedRecipeForShare = item) }
+            }
+        }
     }
 
     fun closeShareDialog() {
@@ -448,27 +546,33 @@ class FeedViewModel @Inject constructor(
     }
 
     fun confirmShareWithFriend(item: FeedRecipeItem, friend: FeedFriend) {
-        _uiState.update {
-            it.copy(
-                selectedRecipeForShare = null,
-                userMessage = "Receita \"${item.recipe.title}\" partilhada com @${friend.username}!"
-            )
-        }
-    }
-
-    // --- Alternador de Modo Visitante vs. Conta Registada ---
-    fun setGuestMode(isGuest: Boolean) {
-        _uiState.update {
-            it.copy(
-                isGuest = isGuest,
-                userMessage = if (isGuest) {
-                    "Modo Visitante ativo: a exibir CookToks com maiores ratings e likes."
-                } else {
-                    "Sessão iniciada: Algoritmo personalizado Para Ti ativo."
+        val session = sessionManager.currentSession
+        val userId = session.userId ?: return
+        viewModelScope.launch {
+            socialRepository.sendMessage(
+                senderId = userId,
+                senderName = session.displayName ?: "Chef CookTok",
+                senderUsername = session.username ?: userId,
+                recipientId = friend.id,
+                recipeId = item.recipe.id,
+                recipeTitle = item.recipe.title,
+                text = "Partilhei esta receita contigo!"
+            ).onSuccess {
+                _uiState.update {
+                    it.copy(
+                        selectedRecipeForShare = null,
+                        userMessage = "Receita \"${item.recipe.title}\" partilhada com @${friend.username}!"
+                    )
                 }
-            )
+            }.onFailure {
+                _uiState.update {
+                    it.copy(
+                        selectedRecipeForShare = null,
+                        userMessage = "Falha ao partilhar receita (social-service offline)."
+                    )
+                }
+            }
         }
-        recomputeFeedOrderAndFilters()
     }
 
     private fun notifyGuestRestriction(actionLabel: String) {

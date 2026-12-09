@@ -7,6 +7,7 @@ enum class FeedSortMode(val label: String) {
     COOKTOK_ALGORITHM("Algoritmo CookTok"),
     HIGHEST_RATING("Melhor Rating"),
     MOST_LIKED("Mais Gostos"),
+    MOST_VIEWED("Mais Vistas"),
     NEWEST("Mais Recentes")
 }
 
@@ -38,6 +39,7 @@ data class FeedRecipeItem(
     val preparationSteps: List<String>,
     val viewsCount: Int,
     val likesCount: Int,
+    val commentsCount: Int = 0,
     val isLikedByMe: Boolean = false,
     val isFavoriteByMe: Boolean = false,
     val averageRating: Float,
@@ -47,7 +49,7 @@ data class FeedRecipeItem(
 )
 
 data class FeedFilterState(
-    val minRating: Float? = null, // null = qualquer, 4.0f = ≥ 4★, 4.5f = ≥ 4.5★
+    val minRating: Float? = null,
     val selectedCategory: String? = null,
     val sortMode: FeedSortMode = FeedSortMode.COOKTOK_ALGORITHM
 ) {
@@ -58,29 +60,23 @@ data class FeedFilterState(
 }
 
 data class FeedUiState(
-    /** Regra global: Visitantes veem Top Ratings/Likes e não podem dar like, comentar, avaliar, seguir ou partilhar */
-    val isGuest: Boolean = false,
+    val isGuest: Boolean = true,
+    val currentUsername: String? = null,
     val isLoading: Boolean = false,
     val isOfflineFallback: Boolean = false,
-    /** Interesses do utilizador registado usados pelo Algoritmo do CookTok */
-    val userPreferredCategories: Set<String> = setOf("Massas", "Tradicional"),
-    /** IDs dos autores que o utilizador segue (Botão Seguir Dinâmico) */
-    val followedAuthorIds: Set<String> = setOf("user_2"),
-    /** Lista filtrada e ordenada de CookToks prontos para o VerticalPager */
+    val userPreferredCategories: Set<String> = emptySet(),
+    val followedAuthorIds: Set<String> = emptySet(),
     val feedItems: List<FeedRecipeItem> = emptyList(),
-    /** Estado dos filtros (Rating, Categoria e Ordenação) */
     val filterState: FeedFilterState = FeedFilterState(),
     val isFilterSheetOpen: Boolean = false,
-    /** Lista de amigos acessível a partir do Feed (botão Amigos + ícone Olho) */
     val friends: List<FeedFriend> = emptyList(),
     val isFriendsSheetOpen: Boolean = false,
     val inspectedFriend: FeedFriend? = null,
-    /** Modais de interação por receita */
     val selectedRecipeForDetails: FeedRecipeItem? = null,
     val selectedRecipeForComments: FeedRecipeItem? = null,
+    val isLoadingComments: Boolean = false,
     val selectedRecipeForRating: FeedRecipeItem? = null,
     val selectedRecipeForShare: FeedRecipeItem? = null,
-    /** Mensagem de feedback (Snackbar) */
     val userMessage: String? = null
 )
 
@@ -89,5 +85,6 @@ val defaultFeedCategories = listOf(
     "Massas",
     "Tradicional",
     "Rápidas & Snacks",
-    "Sobremesas"
+    "Sobremesas",
+    "Vegetariano"
 )

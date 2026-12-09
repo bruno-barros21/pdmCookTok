@@ -8,9 +8,12 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.MailOutline
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -45,9 +48,13 @@ fun ProfileScreen(
             TopAppBar(
                 title = { Text("Perfil", fontWeight = FontWeight.Bold) },
                 actions = {
-                    // Alternador rápido para validar a restrição de Visitante (Sem Conta)
-                    TextButton(onClick = { viewModel.setGuestMode(!state.isGuest) }) {
-                        Text(if (state.isGuest) "Simular Login" else "Modo Visitante")
+                    if (!state.isGuest) {
+                        IconButton(onClick = { viewModel.refreshProfileBundle() }) {
+                            Icon(Icons.Default.Refresh, contentDescription = "Atualizar Perfil")
+                        }
+                        IconButton(onClick = { viewModel.logout() }) {
+                            Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = "Terminar Sessão")
+                        }
                     }
                 }
             )
@@ -55,14 +62,8 @@ fun ProfileScreen(
     ) { paddingValues ->
         if (state.isGuest) {
             GuestProfileGate(
-                onCreateAccountClick = {
-                    viewModel.setGuestMode(false)
-                    onNavigateToAuth()
-                },
-                onLoginClick = {
-                    viewModel.setGuestMode(false)
-                    onNavigateToAuth()
-                },
+                onCreateAccountClick = onNavigateToAuth,
+                onLoginClick = onNavigateToAuth,
                 modifier = Modifier.padding(paddingValues)
             )
             return@Scaffold
@@ -76,7 +77,7 @@ fun ProfileScreen(
             verticalArrangement = Arrangement.spacedBy(14.dp),
             contentPadding = PaddingValues(vertical = 12.dp)
         ) {
-            // 1. Cabeçalho: Nome, @username, "Sobre mim" e botão Lápis
+            // 1. Cabeçalho do Perfil
             item {
                 ProfileHeaderCard(
                     user = state.user,
@@ -86,13 +87,13 @@ fun ProfileScreen(
                 )
             }
 
-            // 2. Separadores Principais: Receitas Criadas | Favoritos | Amigos
+            // 2. Separadores Principais: Receitas | Favoritos | Amigos | Mensagens
             item {
-                TabRow(selectedTabIndex = state.selectedTab) {
+                PrimaryTabRow(selectedTabIndex = state.selectedTab) {
                     Tab(
                         selected = state.selectedTab == 0,
                         onClick = { viewModel.selectTab(0) },
-                        text = { Text("Receitas Criadas") }
+                        text = { Text("Receitas") }
                     )
                     Tab(
                         selected = state.selectedTab == 1,
@@ -104,13 +105,21 @@ fun ProfileScreen(
                         onClick = { viewModel.selectTab(2) },
                         text = { Text("Amigos") }
                     )
+                    Tab(
+                        selected = state.selectedTab == 3,
+                        onClick = { viewModel.selectTab(3) },
+                        text = { Text("Inbox") }
+                    )
                 }
+            }
+
+            if (state.isLoading) {
+                item { LinearProgressIndicator(modifier = Modifier.fillMaxWidth()) }
             }
 
             // 3. Conteúdo dinâmico do separador selecionado
             when (state.selectedTab) {
                 0 -> {
-                    // Dashboard de Estatísticas + Histograma (0 a 5 estrelas)
                     item {
                         CreatorStatsDashboard(stats = state.stats)
                     }
@@ -126,7 +135,7 @@ fun ProfileScreen(
                     if (state.createdRecipes.isEmpty()) {
                         item {
                             EmptySectionPlaceholder(
-                                text = "Ainda não publicaste nenhuma receita. Usa o botão '+' para criar a primeira!"
+                                text = "Ainda não publicaste nenhuma receita. Usa o botão 'Criar' para publicar a primeira!"
                             )
                         }
                     } else {
@@ -141,7 +150,6 @@ fun ProfileScreen(
                 }
 
                 1 -> {
-                    // Barra de Listas Personalizadas de Favoritos (ex: Lasanhas, Sobremesas, + Nova Lista)
                     item {
                         Column {
                             Row(
@@ -170,24 +178,25 @@ fun ProfileScreen(
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 item {
                                     FilterChip(
-                                        selected = state.selectedFavoriteListName == "Todas",
-                                        onClick = { viewModel.selectFavoriteList("Todas") },
+                                        selected = state.selectedFavoriteListId == null,
+                                        onClick = { viewModel.selectFavoriteList(null) },
                                         label = { Text("Todas (${state.allFavoriteRecipes.size})") }
                                     )
                                 }
-                                items(state.customFavoriteLists.keys.toList()) { listName ->
-                                    val count = state.customFavoriteLists[listName]?.size ?: 0
+                                items(state.customFavoriteLists, key = { it.id }) { favList ->
                                     FilterChip(
-                                        selected = state.selectedFavoriteListName == listName,
-                                        onClick = { viewModel.selectFavoriteList(listName) },
-                                        label = { Text("$listName ($count)") },
+                                        selected = state.selectedFavoriteListId == favList.id,
+                                        onClick = { viewModel.selectFavoriteList(favList.id) },
+                                        label = { Text("${favList.name} (${favList.recipeIds.size})") },
                                         trailingIcon = {
                                             Icon(
                                                 imageVector = Icons.Default.Close,
                                                 contentDescription = "Apagar Lista",
                                                 modifier = Modifier
                                                     .size(16.dp)
-                                                    .clickable { viewModel.deleteFavoriteList(listName) }
+                                                    .clickable {
+                                                        viewModel.deleteFavoriteList(favList.id, favList.name)
+                                                    }
                                             )
                                         }
                                     )
@@ -196,20 +205,21 @@ fun ProfileScreen(
                         }
                     }
 
-                    val displayedFavorites = if (state.selectedFavoriteListName == "Todas") {
+                    val activeList = state.customFavoriteLists.firstOrNull { it.id == state.selectedFavoriteListId }
+                    val displayedFavorites = if (activeList == null) {
                         state.allFavoriteRecipes
                     } else {
-                        val targetIds = state.customFavoriteLists[state.selectedFavoriteListName] ?: emptySet()
+                        val targetIds = activeList.recipeIds.toSet()
                         state.allFavoriteRecipes.filter { it.id in targetIds }
                     }
 
                     if (displayedFavorites.isEmpty()) {
                         item {
                             EmptySectionPlaceholder(
-                                text = if (state.selectedFavoriteListName == "Todas") {
+                                text = if (activeList == null) {
                                     "Ainda não tens receitas nos favoritos."
                                 } else {
-                                    "A lista \"${state.selectedFavoriteListName}\" está vazia. Clica no ícone de marcador numa receita favorita para a adicionar aqui."
+                                    "A lista \"${activeList.name}\" está vazia. Clica no marcador numa receita favorita para a adicionar aqui."
                                 }
                             )
                         }
@@ -226,99 +236,137 @@ fun ProfileScreen(
                 }
 
                 2 -> {
-                    // Lista de Amigos com scroll, ícone "Olho" (ver perfil) e botão Partilhar Receita
                     item {
                         Text(
-                            text = "Lista de Amigos (${state.friends.size})",
+                            text = "Chefs Seguidos / Amigos (${state.friends.size})",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold
                         )
                     }
 
-                    items(state.friends, key = { it.id }) { friend ->
-                        Card(
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(12.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(14.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                    if (state.friends.isEmpty()) {
+                        item {
+                            EmptySectionPlaceholder(
+                                text = "Ainda não segues ninguém. Explora o Feed ou a Pesquisa para seguir outros chefs!"
+                            )
+                        }
+                    } else {
+                        items(state.friends, key = { it.id }) { friend ->
+                            Card(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(12.dp)
                             ) {
-                                Surface(
-                                    modifier = Modifier.size(48.dp),
-                                    shape = CircleShape,
-                                    color = MaterialTheme.colorScheme.secondaryContainer
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(14.dp),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Box(contentAlignment = Alignment.Center) {
+                                    Surface(
+                                        modifier = Modifier.size(48.dp),
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.secondaryContainer
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Text(
+                                                text = friend.displayName.take(2).uppercase(),
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                    }
+
+                                    Spacer(modifier = Modifier.width(12.dp))
+
+                                    Column(modifier = Modifier.weight(1f)) {
                                         Text(
-                                            text = friend.displayName.take(2).uppercase(),
+                                            text = friend.displayName,
+                                            style = MaterialTheme.typography.titleSmall,
                                             fontWeight = FontWeight.Bold
                                         )
+                                        Text(
+                                            text = "@${friend.username}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
                                     }
-                                }
 
-                                Spacer(modifier = Modifier.width(12.dp))
+                                    IconButton(onClick = { viewModel.openFriendProfile(friend) }) {
+                                        Icon(
+                                            imageVector = Icons.Default.Visibility,
+                                            contentDescription = "Ver Perfil do Colega"
+                                        )
+                                    }
 
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = friend.displayName,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    Text(
-                                        text = "@${friend.username}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                }
-
-                                // Ícone "Olho": abre o perfil do colega em semelhança ao perfil pessoal
-                                IconButton(onClick = { viewModel.openFriendProfile(friend) }) {
-                                    Icon(
-                                        imageVector = Icons.Default.Visibility,
-                                        contentDescription = "Ver Perfil do Colega"
-                                    )
-                                }
-
-                                // Botão para partilhar diretamente uma receita com este amigo
-                                IconButton(onClick = { viewModel.startSharingWithFriend(friend) }) {
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Filled.Send,
-                                        contentDescription = "Partilhar Receita com ${friend.displayName}"
-                                    )
+                                    IconButton(onClick = { viewModel.startSharingWithFriend(friend) }) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Filled.Send,
+                                            contentDescription = "Enviar Mensagem ou Receita"
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
+                }
 
-                    if (state.sharedHistory.isNotEmpty()) {
+                3 -> {
+                    item {
+                        Text(
+                            text = "Partilhas & Mensagens (${state.messages.size})",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+
+                    if (state.messages.isEmpty()) {
                         item {
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Text(
-                                text = "Partilhas Recentes",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold
+                            EmptySectionPlaceholder(
+                                text = "Sem partilhas ou mensagens ainda. Partilha uma receita com um amigo no Feed ou no separador Amigos!"
                             )
                         }
-                        items(state.sharedHistory, key = { it.id }) { shared ->
-                            Surface(
+                    } else {
+                        items(state.messages, key = { it.id }) { msg ->
+                            val isSentByMe = msg.senderId == state.user.id
+                            Card(
                                 modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(10.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainerHighest
+                                shape = RoundedCornerShape(12.dp),
+                                colors = CardDefaults.cardColors(
+                                    containerColor = if (isSentByMe) {
+                                        MaterialTheme.colorScheme.surfaceContainerHigh
+                                    } else {
+                                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                                    }
+                                )
                             ) {
-                                Column(modifier = Modifier.padding(12.dp)) {
-                                    Text(
-                                        text = "Enviaste \"${shared.recipeTitle}\" para @${shared.friendUsername}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        fontWeight = FontWeight.Medium
-                                    )
-                                    if (shared.note.isNotBlank()) {
+                                Column(modifier = Modifier.padding(14.dp)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(
+                                            imageVector = Icons.Default.MailOutline,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp),
+                                            tint = MaterialTheme.colorScheme.primary
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
                                         Text(
-                                            text = "\"${shared.note}\"",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            text = if (isSentByMe) "Enviado por ti" else "De @${msg.senderUsername}",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                    if (!msg.recipeTitle.isNullOrBlank()) {
+                                        Spacer(modifier = Modifier.height(4.dp))
+                                        Text(
+                                            text = "Receita partilhada: ${msg.recipeTitle}",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                    if (msg.text.isNotBlank()) {
+                                        Spacer(modifier = Modifier.height(4.dp))
+                                        Text(
+                                            text = msg.text,
+                                            style = MaterialTheme.typography.bodyMedium
                                         )
                                     }
                                 }
@@ -335,8 +383,8 @@ fun ProfileScreen(
         EditProfileBottomSheet(
             user = state.user,
             onDismiss = { viewModel.closeEditProfile() },
-            onSave = { name, username, bio ->
-                viewModel.saveProfileChanges(name, username, bio)
+            onSave = { name, username, bio, interests ->
+                viewModel.saveProfileChanges(name, username, bio, interests)
             }
         )
     }
@@ -356,7 +404,7 @@ fun ProfileScreen(
         ManageRecipeListsDialog(
             recipe = recipe,
             customLists = state.customFavoriteLists,
-            onToggleList = { listName -> viewModel.toggleRecipeInCustomList(recipe.id, listName) },
+            onToggleList = { listId -> viewModel.toggleRecipeInCustomList(recipe.id, listId) },
             onDismiss = { viewModel.closeListAssignmentDialog() }
         )
     }

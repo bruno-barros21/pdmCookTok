@@ -56,6 +56,7 @@ dependencies {
 
     // Navegação em Compose (Single-Activity + NavHost)
     implementation("androidx.navigation:navigation-compose:2.8.5")
+    implementation("androidx.hilt:hilt-navigation-compose:1.2.0")
 
     // Ícones Material 3 e GPS
     implementation("androidx.compose.material:material-icons-extended")

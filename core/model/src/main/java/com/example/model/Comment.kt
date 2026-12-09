@@ -5,6 +5,7 @@ data class Comment(
     val recipeId: String,
     val authorId: String,
     val authorName: String,
+    val authorUsername: String = "",
     val authorAvatarUrl: String?,
     val text: String,
     val rating: Int? = null,

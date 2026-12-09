@@ -26,6 +26,7 @@ import kotlinx.coroutines.launch
 fun RecipeLocationTagCard(
     locationTag: String,
     onLocationTagChange: (String) -> Unit,
+    onGpsLocationResolved: (String, Double, Double) -> Unit = { label, _, _ -> onLocationTagChange(label) },
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -40,11 +41,11 @@ fun RecipeLocationTagCard(
         scope.launch {
             isFetchingLocation = true
             statusNote = null
-            val resolved = RecipeLocationHelper.fetchCurrentRecipeLocationLabel(context)
+            val resolved = RecipeLocationHelper.fetchCurrentRecipeLocation(context)
             isFetchingLocation = false
             if (resolved != null) {
-                onLocationTagChange(resolved)
-                statusNote = "Localização obtida via GPS."
+                onGpsLocationResolved(resolved.label, resolved.latitude, resolved.longitude)
+                statusNote = "Localização obtida via GPS (${String.format(java.util.Locale.US, "%.4f, %.4f", resolved.latitude, resolved.longitude)})."
             } else {
                 statusNote = "Sem sinal GPS de momento. Podes escrever a cidade manualmente."
             }

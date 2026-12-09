@@ -129,6 +129,41 @@ object CookTokNotificationHelper {
         NotificationManagerCompat.from(context).notify(recipeId.hashCode(), notification)
     }
 
+    /**
+     * 3. Notificação quando outro utilizador partilha uma receita ou envia uma mensagem direta.
+     */
+    fun notifySharedRecipeOrMessage(
+        context: Context,
+        messageId: String,
+        senderUsername: String,
+        recipeId: String?,
+        recipeTitle: String?,
+        text: String
+    ) {
+        if (!hasNotificationPermission(context)) return
+        createNotificationChannels(context)
+
+        val pendingIntent = buildRecipePendingIntent(context, recipeId ?: messageId) ?: return
+
+        val title = if (!recipeTitle.isNullOrBlank()) {
+            "@$senderUsername partilhou \"$recipeTitle\""
+        } else {
+            "Nova mensagem de @$senderUsername"
+        }
+        val body = text.ifBlank { "Abre o CookTok para ver os detalhes." }
+
+        val notification = NotificationCompat.Builder(context, CHANNEL_ID_FOLLOWED_CHEFS)
+            .setSmallIcon(android.R.drawable.ic_dialog_email)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setContentIntent(pendingIntent)
+            .setAutoCancel(true)
+            .build()
+
+        NotificationManagerCompat.from(context).notify(messageId.hashCode(), notification)
+    }
+
     private fun buildRecipePendingIntent(context: Context, recipeId: String): PendingIntent? {
         val launchIntent = context.packageManager
             .getLaunchIntentForPackage(context.packageName)

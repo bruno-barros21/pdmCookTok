@@ -15,4 +15,16 @@ abstract class DataModule {
     abstract fun bindRecipeRepository(
         impl: OfflineFirstRecipeRepository
     ): RecipeRepository
+
+    @Binds
+    @Singleton
+    abstract fun bindUserRepository(
+        impl: NetworkUserRepository
+    ): UserRepository
+
+    @Binds
+    @Singleton
+    abstract fun bindSocialRepository(
+        impl: NetworkSocialRepository
+    ): SocialRepository
 }

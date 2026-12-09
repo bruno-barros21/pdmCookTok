@@ -614,7 +614,7 @@ fun SearchRecipeCard(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Default.Schedule, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(4.dp))
-                    Text("${item.recipe.prepTimeMinutes} min", style = MaterialTheme.typography.labelMedium)
+                    Text("${item.recipe.durationMinutes} min", style = MaterialTheme.typography.labelMedium)
                 }
                 Text("•", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text("Dificuldade: ${item.recipe.difficulty}", style = MaterialTheme.typography.labelMedium)
@@ -749,7 +749,7 @@ fun SearchedRecipeDetailSheet(
             Spacer(modifier = Modifier.height(12.dp))
 
             Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                Text("⏱️ ${item.recipe.prepTimeMinutes} min", fontWeight = FontWeight.Medium)
+                Text("⏱️ ${item.recipe.durationMinutes} min", fontWeight = FontWeight.Medium)
                 Text("📊 ${item.recipe.difficulty}", fontWeight = FontWeight.Medium)
                 Text(String.format(Locale.US, "⭐ %.1f", item.rating), fontWeight = FontWeight.Medium)
             }
@@ -844,7 +844,7 @@ fun SearchedUserDetailSheet(
                         Column(modifier = Modifier.padding(12.dp)) {
                             Text(recipe.title, fontWeight = FontWeight.Bold)
                             Text(
-                                text = "Dificuldade: ${recipe.difficulty} • ${recipe.prepTimeMinutes} min",
+                                text = "Dificuldade: ${recipe.difficulty} • ${recipe.durationMinutes} min",
                                 style = MaterialTheme.typography.bodySmall
                             )
                         }

@@ -11,6 +11,9 @@ interface RecipeDao {
     @Query("SELECT * FROM recipes ORDER BY createdAt DESC")
     fun observeAll(): Flow<List<RecipeEntity>>
 
+    @Query("SELECT * FROM recipes ORDER BY createdAt DESC")
+    suspend fun getAllOnce(): List<RecipeEntity>
+
     @Query("SELECT * FROM recipes WHERE isFavorite = 1 ORDER BY createdAt DESC")
     fun observeFavorites(): Flow<List<RecipeEntity>>
 
@@ -31,6 +34,15 @@ interface RecipeDao {
 
     @Query("UPDATE recipes SET isLiked = :isLiked, likesCount = :likesCount WHERE id = :id")
     suspend fun updateLike(id: String, isLiked: Boolean, likesCount: Int)
+
+    @Query("UPDATE recipes SET viewsCount = :viewsCount WHERE id = :id")
+    suspend fun updateViews(id: String, viewsCount: Int)
+
+    @Query("UPDATE recipes SET averageRating = :averageRating, ratingsCount = :ratingsCount WHERE id = :id")
+    suspend fun updateRating(id: String, averageRating: Float, ratingsCount: Int)
+
+    @Query("UPDATE recipes SET commentsCount = commentsCount + 1 WHERE id = :id")
+    suspend fun incrementCommentsCount(id: String)
 
     @Query("DELETE FROM recipes")
     suspend fun clearAll()

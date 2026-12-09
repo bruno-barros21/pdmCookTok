@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -19,6 +20,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.model.FavoriteList
 import com.example.model.Recipe
 import java.util.Locale
 
@@ -218,11 +220,14 @@ private fun ProfileStatCounter(value: String, label: String) {
 fun EditProfileBottomSheet(
     user: UserProfileData,
     onDismiss: () -> Unit,
-    onSave: (String, String, String) -> Unit
+    onSave: (String, String, String, List<String>) -> Unit
 ) {
     var displayName by remember(user.displayName) { mutableStateOf(user.displayName) }
     var username by remember(user.username) { mutableStateOf(user.username) }
     var bio by remember(user.bio) { mutableStateOf(user.bio) }
+    var selectedInterests by remember(user.preferredCategories) {
+        mutableStateOf(user.preferredCategories.toSet())
+    }
 
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
@@ -267,6 +272,34 @@ fun EditProfileBottomSheet(
                 modifier = Modifier.fillMaxWidth()
             )
 
+            Spacer(modifier = Modifier.height(12.dp))
+
+            Text(
+                text = "Interesses para o Feed 'Para Ti'",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(profileInterestCategories) { category ->
+                    val selected = category in selectedInterests
+                    FilterChip(
+                        selected = selected,
+                        onClick = {
+                            selectedInterests = if (selected) {
+                                selectedInterests - category
+                            } else {
+                                selectedInterests + category
+                            }
+                        },
+                        leadingIcon = if (selected) {
+                            { Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                        } else null,
+                        label = { Text(category) }
+                    )
+                }
+            }
+
             Spacer(modifier = Modifier.height(20.dp))
 
             Row(
@@ -277,7 +310,7 @@ fun EditProfileBottomSheet(
                     Text("Cancelar")
                 }
                 Spacer(modifier = Modifier.width(8.dp))
-                Button(onClick = { onSave(displayName, username, bio) }) {
+                Button(onClick = { onSave(displayName, username, bio, selectedInterests.toList()) }) {
                     Text("Aplicar Alterações")
                 }
             }
@@ -321,6 +354,15 @@ fun CreatorStatsDashboard(
                             fontWeight = FontWeight.Bold
                         )
                     }
+                )
+            }
+
+            if (stats.degraded) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "Nota: visualizações parcialmente indisponíveis (recipe-service em modo degradado).",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.error
                 )
             }
 
@@ -461,7 +503,7 @@ fun RecipeProfileCard(
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = "Dificuldade: ${recipe.difficulty} • ${recipe.prepTimeMinutes} min",
+                    text = "Dificuldade: ${recipe.difficulty} • ${recipe.durationMinutes} min",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -579,7 +621,7 @@ fun FriendProfileModal(
                             Column(modifier = Modifier.padding(12.dp)) {
                                 Text(recipe.title, fontWeight = FontWeight.Bold)
                                 Text(
-                                    text = "Dificuldade: ${recipe.difficulty} • ${recipe.prepTimeMinutes} min",
+                                    text = "Dificuldade: ${recipe.difficulty} • ${recipe.durationMinutes} min",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -600,7 +642,7 @@ fun FriendProfileModal(
 @Composable
 fun ManageRecipeListsDialog(
     recipe: Recipe,
-    customLists: Map<String, Set<String>>,
+    customLists: List<FavoriteList>,
     onToggleList: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -612,21 +654,21 @@ fun ManageRecipeListsDialog(
                 Text("Ainda não criaste listas personalizadas. Usa o botão '+ Nova Lista' nos Favoritos.")
             } else {
                 Column {
-                    customLists.forEach { (listName, recipeIds) ->
-                        val isChecked = recipe.id in recipeIds
+                    customLists.forEach { favList ->
+                        val isChecked = recipe.id in favList.recipeIds
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable { onToggleList(listName) }
+                                .clickable { onToggleList(favList.id) }
                                 .padding(vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Checkbox(
                                 checked = isChecked,
-                                onCheckedChange = { onToggleList(listName) }
+                                onCheckedChange = { onToggleList(favList.id) }
                             )
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text(text = listName, style = MaterialTheme.typography.bodyLarge)
+                            Text(text = favList.name, style = MaterialTheme.typography.bodyLarge)
                         }
                     }
                 }
@@ -640,16 +682,13 @@ fun ManageRecipeListsDialog(
     )
 }
 
-/**
- * Diálogo para partilhar diretamente uma receita com um amigo selecionado da lista.
- */
 @Composable
 fun ShareRecipeDialog(
     friends: List<FriendProfile>,
     availableRecipes: List<Recipe>,
     preselectedRecipe: Recipe?,
     preselectedFriend: FriendProfile?,
-    onConfirmShare: (Recipe, FriendProfile, String) -> Unit,
+    onConfirmShare: (Recipe?, FriendProfile, String) -> Unit,
     onDismiss: () -> Unit
 ) {
     var selectedRecipe by remember { mutableStateOf(preselectedRecipe ?: availableRecipes.firstOrNull()) }
@@ -658,31 +697,35 @@ fun ShareRecipeDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Partilhar Receita com Amigo") },
+        title = { Text("Partilhar / Enviar Mensagem") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (preselectedRecipe == null) {
-                    Text("Escolhe a receita:", fontWeight = FontWeight.SemiBold)
-                    if (availableRecipes.isEmpty()) {
-                        Text(
-                            text = "Não tens receitas criadas ou favoritas para partilhar.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error
+                    Text("Escolhe uma receita (opcional):", fontWeight = FontWeight.SemiBold)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { selectedRecipe = null },
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        RadioButton(
+                            selected = selectedRecipe == null,
+                            onClick = { selectedRecipe = null }
                         )
-                    } else {
-                        availableRecipes.take(4).forEach { recipe ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { selectedRecipe = recipe },
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                RadioButton(
-                                    selected = selectedRecipe?.id == recipe.id,
-                                    onClick = { selectedRecipe = recipe }
-                                )
-                                Text(recipe.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
+                        Text("Apenas mensagem de texto")
+                    }
+                    availableRecipes.take(4).forEach { recipe ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { selectedRecipe = recipe },
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(
+                                selected = selectedRecipe?.id == recipe.id,
+                                onClick = { selectedRecipe = recipe }
+                            )
+                            Text(recipe.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 } else {
@@ -712,21 +755,20 @@ fun ShareRecipeDialog(
                 OutlinedTextField(
                     value = note,
                     onValueChange = { note = it },
-                    label = { Text("Mensagem opcional") },
+                    label = { Text("Mensagem") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
             }
         },
         confirmButton = {
-            val canSend = selectedRecipe != null && selectedFriend != null
+            val canSend = selectedFriend != null && (selectedRecipe != null || note.isNotBlank())
             Button(
                 enabled = canSend,
                 onClick = {
-                    val r = selectedRecipe
                     val f = selectedFriend
-                    if (r != null && f != null) {
-                        onConfirmShare(r, f, note)
+                    if (f != null) {
+                        onConfirmShare(selectedRecipe, f, note)
                     }
                 }
             ) {

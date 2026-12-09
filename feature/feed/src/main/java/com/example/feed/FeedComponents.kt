@@ -1,5 +1,7 @@
 package com.example.feed
 
+import android.view.ViewGroup
+import android.widget.FrameLayout
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -10,6 +12,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.automirrored.filled.VolumeOff
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -17,17 +21,31 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.PlayerView
+import coil.compose.AsyncImage
 import java.util.Locale
 
 /**
- * Página full-screen estilo TikTok / CookTok para cada receita do VerticalPager.
+ * Página full-screen estilo TikTok / CookTok com reprodução real de Vídeo (ExoPlayer) ou Foto (Coil)
+ * e degradação graciosa para gradiente caso o media-service esteja indisponível.
  */
+@androidx.annotation.OptIn(UnstableApi::class)
 @Composable
 fun CookTokFeedPage(
     item: FeedRecipeItem,
+    isCurrentPage: Boolean,
     isFollowingAuthor: Boolean,
     isGuest: Boolean,
     onToggleFollow: () -> Unit,
@@ -39,7 +57,7 @@ fun CookTokFeedPage(
     onOpenShare: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    // Paleta visual variada por categoria para simular o fundo do vídeo curto
+    val context = LocalContext.current
     val gradientColors = remember(item.category) {
         when (item.category) {
             "Massas" -> listOf(Color(0xFF3E1F14), Color(0xFF7A3B23), Color(0xFF1A100D))
@@ -50,43 +68,155 @@ fun CookTokFeedPage(
         }
     }
 
+    var isVideoPaused by remember(item.recipe.id) { mutableStateOf(false) }
+    var isMuted by remember(item.recipe.id) { mutableStateOf(false) }
+    var videoFailed by remember(item.recipe.id) { mutableStateOf(false) }
+
+    val videoUrl = item.recipe.videoUrl
+    val photoUrl = item.recipe.photoUrl
+
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(Brush.verticalGradient(gradientColors))
+            .clickable {
+                if (!videoUrl.isNullOrBlank() && !videoFailed) {
+                    isVideoPaused = !isVideoPaused
+                }
+            }
     ) {
-        // Indicador central do player de vídeo curto
-        Column(
+        // 1. Camada de Foto (capa ou receita fotográfica) via Coil
+        if (!photoUrl.isNullOrBlank()) {
+            AsyncImage(
+                model = photoUrl,
+                contentDescription = item.recipe.title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+
+        // 2. Camada de Vídeo real via Media3 ExoPlayer (apenas na página ativa)
+        if (!videoUrl.isNullOrBlank() && isCurrentPage && !videoFailed) {
+            val exoPlayer = remember(videoUrl) {
+                ExoPlayer.Builder(context).build().apply {
+                    setMediaItem(MediaItem.fromUri(videoUrl))
+                    repeatMode = Player.REPEAT_MODE_ONE
+                    playWhenReady = true
+                    prepare()
+                }
+            }
+
+            DisposableEffect(exoPlayer) {
+                val listener = object : Player.Listener {
+                    override fun onPlayerError(error: PlaybackException) {
+                        videoFailed = true
+                    }
+                }
+                exoPlayer.addListener(listener)
+                onDispose {
+                    exoPlayer.removeListener(listener)
+                    exoPlayer.release()
+                }
+            }
+
+            LaunchedEffect(isVideoPaused, isMuted) {
+                exoPlayer.volume = if (isMuted) 0f else 1f
+                if (isVideoPaused) exoPlayer.pause() else exoPlayer.play()
+            }
+
+            AndroidView(
+                factory = { ctx ->
+                    PlayerView(ctx).apply {
+                        player = exoPlayer
+                        useController = false
+                        resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                        layoutParams = FrameLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT
+                        )
+                    }
+                },
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+
+        // Gradiente escuro para garantir legibilidade dos textos sobre o vídeo/foto
+        Box(
             modifier = Modifier
-                .align(Alignment.Center)
-                .padding(horizontal = 32.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            Color.Black.copy(alpha = 0.45f),
+                            Color.Transparent,
+                            Color.Transparent,
+                            Color.Black.copy(alpha = 0.78f)
+                        )
+                    )
+                )
+        )
+
+        // Indicador de pausa ou fallback visual se media-service estiver indisponível
+        if (isVideoPaused && !videoUrl.isNullOrBlank() && !videoFailed) {
             Surface(
-                modifier = Modifier.size(76.dp),
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .size(72.dp),
                 shape = CircleShape,
-                color = Color.White.copy(alpha = 0.16f)
+                color = Color.Black.copy(alpha = 0.45f)
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
                         imageVector = Icons.Default.PlayArrow,
-                        contentDescription = "Pré-visualização do Vídeo CookTok",
+                        contentDescription = "Retomar Vídeo",
                         tint = Color.White,
-                        modifier = Modifier.size(42.dp)
+                        modifier = Modifier.size(40.dp)
                     )
                 }
             }
-            Spacer(modifier = Modifier.height(10.dp))
+        } else if (videoFailed && photoUrl.isNullOrBlank()) {
             Surface(
+                modifier = Modifier.align(Alignment.Center),
                 shape = RoundedCornerShape(20.dp),
-                color = Color.Black.copy(alpha = 0.35f)
+                color = Color.Black.copy(alpha = 0.5f)
             ) {
                 Text(
-                    text = "${item.category} • ${item.recipe.prepTimeMinutes} min • ${item.recipe.difficulty}",
-                    color = Color.White.copy(alpha = 0.9f),
+                    text = "Vídeo indisponível • Modo degradado",
+                    color = Color(0xFFFFD54F),
                     style = MaterialTheme.typography.labelMedium,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
                 )
+            }
+        }
+
+        // Badge de categoria, tempo e dificuldade (no topo, abaixo da barra)
+        Surface(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = 64.dp),
+            shape = RoundedCornerShape(20.dp),
+            color = Color.Black.copy(alpha = 0.4f)
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = "${item.category} • ${item.recipe.durationMinutes} min • ${item.recipe.difficulty}",
+                    color = Color.White.copy(alpha = 0.92f),
+                    style = MaterialTheme.typography.labelMedium
+                )
+                if (!videoUrl.isNullOrBlank() && isCurrentPage && !videoFailed) {
+                    Icon(
+                        imageVector = if (isMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
+                        contentDescription = if (isMuted) "Ativar Som" else "Silenciar",
+                        tint = Color.White,
+                        modifier = Modifier
+                            .size(18.dp)
+                            .clickable { isMuted = !isMuted }
+                    )
+                }
             }
         }
 
@@ -108,7 +238,7 @@ fun CookTokFeedPage(
             FeedActionButton(
                 icon = Icons.Default.ChatBubbleOutline,
                 tint = Color.White,
-                label = item.comments.size.toString(),
+                label = item.commentsCount.toString(),
                 onClick = onOpenComments
             )
 
@@ -310,7 +440,7 @@ fun RecipeDetailsBottomSheet(
                 ) {
                     RecipeMetricChip(
                         icon = Icons.Default.Schedule,
-                        text = "${item.recipe.prepTimeMinutes} min",
+                        text = "${item.recipe.durationMinutes} min",
                         modifier = Modifier.weight(1f)
                     )
                     RecipeMetricChip(
@@ -828,7 +958,7 @@ fun FeedFriendProfileSheet(
                         Column(modifier = Modifier.padding(12.dp)) {
                             Text(recipe.title, fontWeight = FontWeight.Bold)
                             Text(
-                                text = "Dificuldade: ${recipe.difficulty} • ${recipe.prepTimeMinutes} min",
+                                text = "Dificuldade: ${recipe.difficulty} • ${recipe.durationMinutes} min",
                                 style = MaterialTheme.typography.bodySmall
                             )
                         }

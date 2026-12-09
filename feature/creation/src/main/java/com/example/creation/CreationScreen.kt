@@ -185,12 +185,7 @@ fun CreationScreen(
                         )
                     }
                 },
-                title = { Text("Nova Receita", fontWeight = FontWeight.Bold) },
-                actions = {
-                    TextButton(onClick = { viewModel.setGuestMode(!state.isGuest) }) {
-                        Text(if (state.isGuest) "Simular Login" else "Modo Visitante")
-                    }
-                }
+                title = { Text("Nova Receita", fontWeight = FontWeight.Bold) }
             )
         },
         bottomBar = {
@@ -241,7 +236,6 @@ fun CreationScreen(
         if (state.isGuest) {
             GuestCreationGate(
                 onCreateAccountClick = {
-                    viewModel.setGuestMode(false)
                     onNavigateToAuth()
                 },
                 onBackClick = onNavigateBack,
@@ -341,7 +335,10 @@ fun CreationScreen(
             item {
                 RecipeLocationTagCard(
                     locationTag = state.locationTag,
-                    onLocationTagChange = { viewModel.onLocationTagChange(it) }
+                    onLocationTagChange = { viewModel.onLocationTagChange(it) },
+                    onGpsLocationResolved = { label, lat, lng ->
+                        viewModel.onGpsLocationResolved(label, lat, lng)
+                    }
                 )
             }
 

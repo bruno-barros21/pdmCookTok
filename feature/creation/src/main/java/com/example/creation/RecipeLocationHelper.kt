@@ -18,6 +18,12 @@ import kotlinx.coroutines.withContext
 import java.util.Locale
 import kotlin.coroutines.resume
 
+data class ResolvedRecipeLocation(
+    val label: String,
+    val latitude: Double,
+    val longitude: Double
+)
+
 object RecipeLocationHelper {
 
     fun hasLocationPermission(context: Context): Boolean {
@@ -34,12 +40,8 @@ object RecipeLocationHelper {
         return fineGranted || coarseGranted
     }
 
-    /**
-     * Pedido único (one-shot) com PRIORITY_BALANCED_POWER_ACCURACY (Semana 8).
-     * Devolve "Cidade, País", coordenadas formatadas ou null se não houver fix GPS.
-     */
     @SuppressLint("MissingPermission")
-    suspend fun fetchCurrentRecipeLocationLabel(context: Context): String? {
+    suspend fun fetchCurrentRecipeLocation(context: Context): ResolvedRecipeLocation? {
         if (!hasLocationPermission(context)) return null
 
         val fusedClient = LocationServices.getFusedLocationProviderClient(context)
@@ -62,7 +64,12 @@ object RecipeLocationHelper {
 
         if (location == null) return null
 
-        return reverseGeocodeOrCoordinates(context, location.latitude, location.longitude)
+        val label = reverseGeocodeOrCoordinates(context, location.latitude, location.longitude)
+        return ResolvedRecipeLocation(
+            label = label,
+            latitude = location.latitude,
+            longitude = location.longitude
+        )
     }
 
     private suspend fun reverseGeocodeOrCoordinates(
@@ -91,7 +98,6 @@ object RecipeLocationHelper {
                             }
 
                             override fun onError(errorMessage: String?) {
-                                // Garante que a coroutine não fica pendurada em Modo Avião / offline
                                 if (cont.isActive) cont.resume(fallbackCoords)
                             }
                         }

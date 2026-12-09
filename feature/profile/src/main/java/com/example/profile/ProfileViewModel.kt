@@ -3,133 +3,185 @@ package com.example.profile
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.RecipeRepository
+import com.example.data.SessionManager
+import com.example.data.SocialRepository
+import com.example.data.UserRepository
 import com.example.model.Recipe
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import java.util.UUID
 import javax.inject.Inject
 
 @HiltViewModel
 class ProfileViewModel @Inject constructor(
-    private val recipeRepository: RecipeRepository
+    private val recipeRepository: RecipeRepository,
+    private val userRepository: UserRepository,
+    private val socialRepository: SocialRepository,
+    private val sessionManager: SessionManager
 ) : ViewModel() {
 
-    private val _uiState = MutableStateFlow(ProfileUiState())
+    private val _uiState = MutableStateFlow(ProfileUiState(isGuest = sessionManager.currentSession.isGuest))
     val uiState: StateFlow<ProfileUiState> = _uiState.asStateFlow()
 
+    private var allRecipesCache: List<Recipe> = emptyList()
+    private var favoriteListsJob: Job? = null
+
     init {
-        observeRecipesAndInitializeProfile()
+        observeRecipes()
+        observeSession()
     }
 
-    private fun observeRecipesAndInitializeProfile() {
+    private fun observeSession() {
         viewModelScope.launch {
-            _uiState.update { it.copy(isLoading = true) }
-
-            recipeRepository.getRecipes().collect { allRecipes ->
-                val currentUserId = _uiState.value.user.id
-                val mine = allRecipes.filter { it.authorId == currentUserId }
-                val favorites = allRecipes.filter { it.isFavorite }
-
-                // Distribui automaticamente favoritos iniciais pelas listas de exemplo se estiverem vazias
-                val updatedLists = _uiState.value.customFavoriteLists.mapValues { (listName, ids) ->
-                    if (ids.isEmpty() && favorites.isNotEmpty()) {
-                        favorites.filter { recipe ->
-                            when (listName.lowercase()) {
-                                "lasanhas" -> recipe.title.contains("lasanha", ignoreCase = true)
-                                "sobremesas" -> recipe.title.contains("doce", ignoreCase = true) ||
-                                    recipe.title.contains("bolo", ignoreCase = true) ||
-                                    recipe.title.contains("mousse", ignoreCase = true)
-                                else -> false
-                            }
-                        }.map { it.id }.toSet()
-                    } else {
-                        ids
+            sessionManager.session.collect { session ->
+                if (session.isGuest || session.userId.isNullOrBlank()) {
+                    favoriteListsJob?.cancel()
+                    _uiState.update {
+                        ProfileUiState(isGuest = true)
                     }
+                } else {
+                    val userId = session.userId!!
+                    _uiState.update { state ->
+                        state.copy(
+                            isGuest = false,
+                            user = state.user.copy(
+                                id = userId,
+                                username = session.username ?: state.user.username,
+                                displayName = session.displayName ?: state.user.displayName,
+                                preferredCategories = session.preferredCategories
+                            )
+                        )
+                    }
+                    observeFavoriteLists(userId)
+                    refreshProfileBundle(userId)
                 }
+            }
+        }
+    }
 
-                // Constrói a lista de amigos associando receitas de outros autores disponíveis no feed
-                val sampleFriends = buildFriendsList(allRecipes, currentUserId)
+    private fun observeRecipes() {
+        viewModelScope.launch {
+            recipeRepository.observeFeed().collect { allRecipes ->
+                allRecipesCache = allRecipes
+                val currentUserId = sessionManager.currentSession.userId
+                if (!currentUserId.isNullOrBlank()) {
+                    recomputeUserRecipes(allRecipes, currentUserId)
+                }
+            }
+        }
+    }
 
+    private fun observeFavoriteLists(userId: String) {
+        favoriteListsJob?.cancel()
+        favoriteListsJob = viewModelScope.launch {
+            socialRepository.observeFavoriteLists(userId).collect { lists ->
                 _uiState.update { state ->
+                    val listRecipeIds = lists.flatMap { it.recipeIds }.toSet()
+                    val combinedFavorites = allRecipesCache.filter { it.isFavorite || it.id in listRecipeIds }
                     state.copy(
-                        isLoading = false,
-                        createdRecipes = mine,
-                        allFavoriteRecipes = favorites,
-                        customFavoriteLists = updatedLists,
-                        friends = sampleFriends,
-                        stats = buildCreatorStats(mine)
+                        customFavoriteLists = lists,
+                        allFavoriteRecipes = combinedFavorites
                     )
                 }
             }
         }
     }
 
-    private fun buildFriendsList(allRecipes: List<Recipe>, currentUserId: String): List<FriendProfile> {
-        val otherRecipes = allRecipes.filter { it.authorId != currentUserId }
-        return listOf(
-            FriendProfile(
-                id = "user_2",
-                displayName = "Mariana Silva",
-                username = "mariana_cooks",
-                bio = "Especialista em massas frescas e comida mediterrânica.",
-                followersCount = 512,
-                followingCount = 140,
-                publishedRecipes = otherRecipes.take(2)
-            ),
-            FriendProfile(
-                id = "user_3",
-                displayName = "Tiago Mendes",
-                username = "chef_tiago",
-                bio = "Grelhados, petiscos tradicionais e sobremesas fáceis.",
-                followersCount = 329,
-                followingCount = 210,
-                publishedRecipes = otherRecipes.drop(2).take(2)
-            ),
-            FriendProfile(
-                id = "user_4",
-                displayName = "Inês Costa",
-                username = "ines_pastelaria",
-                bio = "Doces conventuais e bolos caseiros todos os fins de semana.",
-                followersCount = 890,
-                followingCount = 175,
-                publishedRecipes = otherRecipes.takeLast(1)
+    private fun recomputeUserRecipes(allRecipes: List<Recipe>, currentUserId: String) {
+        val mine = allRecipes.filter { it.authorId == currentUserId }
+        val listRecipeIds = _uiState.value.customFavoriteLists.flatMap { it.recipeIds }.toSet()
+        val favorites = allRecipes.filter { it.isFavorite || it.id in listRecipeIds }
+
+        _uiState.update { state ->
+            state.copy(
+                createdRecipes = mine,
+                allFavoriteRecipes = favorites,
+                friends = state.friends.map { f ->
+                    f.copy(publishedRecipes = allRecipes.filter { it.authorId == f.id })
+                }
             )
-        )
+        }
     }
 
-    private fun buildCreatorStats(createdRecipes: List<Recipe>): CreatorStats {
-        val multiplier = createdRecipes.size.coerceAtLeast(1)
-        val histogram = mapOf(
-            5 to 145 * multiplier,
-            4 to 68 * multiplier,
-            3 to 19 * multiplier,
-            2 to 6 * multiplier,
-            1 to 3 * multiplier,
-            0 to 1 * multiplier
-        )
-        val totalVotes = histogram.values.sum().coerceAtLeast(1)
-        val weightedSum = histogram.entries.sumOf { (stars, count) -> stars * count }
-        val avg = weightedSum.toFloat() / totalVotes.toFloat()
+    fun refreshProfileBundle(userId: String = sessionManager.currentSession.userId.orEmpty()) {
+        if (userId.isBlank()) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoading = true) }
 
-        return CreatorStats(
-            totalViews = 1280 * multiplier,
-            totalLikes = 342 * multiplier,
-            totalComments = 76 * multiplier,
-            averageRating = avg,
-            ratingHistogram = histogram
-        )
+            recipeRepository.refreshFeed(userId = userId)
+
+            userRepository.getUserProfile(userId).onSuccess { u ->
+                _uiState.update { state ->
+                    state.copy(
+                        user = UserProfileData(
+                            id = u.id,
+                            displayName = u.displayName,
+                            username = u.username,
+                            bio = u.bio,
+                            preferredCategories = u.preferredCategories,
+                            followersCount = u.followersCount,
+                            followingCount = u.followingCount
+                        )
+                    )
+                }
+            }
+
+            userRepository.getFriends(userId).onSuccess { friends ->
+                val mapped = friends.map { u ->
+                    FriendProfile(
+                        id = u.id,
+                        displayName = u.displayName,
+                        username = u.username,
+                        bio = u.bio,
+                        followersCount = u.followersCount,
+                        followingCount = u.followingCount,
+                        publishedRecipes = allRecipesCache.filter { it.authorId == u.id }
+                    )
+                }
+                _uiState.update { it.copy(friends = mapped) }
+            }
+
+            socialRepository.refreshFavoriteLists(userId)
+
+            val myRecipeIds = allRecipesCache.filter { it.authorId == userId }.map { it.id }
+            socialRepository.getCreatorStats(userId, fallbackRecipeIds = myRecipeIds).onSuccess { stats ->
+                _uiState.update {
+                    it.copy(
+                        stats = CreatorStats(
+                            totalViews = stats.totalViews,
+                            totalLikes = stats.totalLikes,
+                            totalComments = stats.totalComments,
+                            averageRating = stats.averageRating,
+                            degraded = stats.degraded,
+                            ratingHistogram = (0..5).associateWith { star -> stats.ratingsHistogram[star] ?: 0 }
+                        )
+                    )
+                }
+            }
+
+            socialRepository.getMessages(userId).onSuccess { messages ->
+                _uiState.update { it.copy(messages = messages) }
+            }
+
+            recomputeUserRecipes(allRecipesCache, userId)
+            _uiState.update { it.copy(isLoading = false) }
+        }
     }
 
     // --- Navegação entre Tabs ---
     fun selectTab(index: Int) {
         _uiState.update { it.copy(selectedTab = index) }
+        val userId = sessionManager.currentSession.userId
+        if (!userId.isNullOrBlank() && (index == 0 || index == 3)) {
+            refreshProfileBundle(userId)
+        }
     }
 
-    // --- Edição de Perfil (Lápis: Nome, @username e Sobre mim) ---
+    // --- Edição de Perfil + Interesses ---
     fun openEditProfile() {
         _uiState.update { it.copy(isEditingProfile = true) }
     }
@@ -138,7 +190,13 @@ class ProfileViewModel @Inject constructor(
         _uiState.update { it.copy(isEditingProfile = false) }
     }
 
-    fun saveProfileChanges(newDisplayName: String, newUsername: String, newBio: String) {
+    fun saveProfileChanges(
+        newDisplayName: String,
+        newUsername: String,
+        newBio: String,
+        preferredCategories: List<String>
+    ) {
+        val userId = sessionManager.currentSession.userId ?: return
         val cleanName = newDisplayName.trim()
         val cleanUsername = newUsername.trim().removePrefix("@")
 
@@ -147,55 +205,78 @@ class ProfileViewModel @Inject constructor(
             return
         }
 
-        _uiState.update { state ->
-            state.copy(
-                user = state.user.copy(
-                    displayName = cleanName,
-                    username = cleanUsername,
-                    bio = newBio.trim()
-                ),
-                isEditingProfile = false,
-                userMessage = "Perfil atualizado com sucesso!"
-            )
+        viewModelScope.launch {
+            userRepository.updateUserProfile(
+                userId = userId,
+                displayName = cleanName,
+                username = cleanUsername,
+                bio = newBio.trim(),
+                preferredCategories = preferredCategories
+            ).onSuccess { updated ->
+                _uiState.update { state ->
+                    state.copy(
+                        user = UserProfileData(
+                            id = updated.id,
+                            displayName = updated.displayName,
+                            username = updated.username,
+                            bio = updated.bio,
+                            preferredCategories = updated.preferredCategories,
+                            followersCount = updated.followersCount,
+                            followingCount = updated.followingCount
+                        ),
+                        isEditingProfile = false,
+                        userMessage = "Perfil atualizado no servidor!"
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isEditingProfile = false,
+                        userMessage = err.message ?: "Erro ao atualizar perfil (user-service offline)."
+                    )
+                }
+            }
         }
-        // Quando o endpoint de edição estiver ligado no RecipeRepository/UserRepository:
-        // viewModelScope.launch { userRepository.updateUserProfile(cleanName, cleanUsername, newBio) }
     }
 
-    // --- Listas de Favoritos Personalizadas ---
-    fun selectFavoriteList(listName: String) {
-        _uiState.update { it.copy(selectedFavoriteListName = listName) }
+    // --- Listas de Favoritos Personalizadas (Persistidas no social-service + Room) ---
+    fun selectFavoriteList(listId: String?) {
+        _uiState.update { it.copy(selectedFavoriteListId = listId) }
     }
 
     fun createFavoriteList(listName: String) {
+        val userId = sessionManager.currentSession.userId ?: return
         val trimmed = listName.trim()
         if (trimmed.isBlank() || trimmed.equals("Todas", ignoreCase = true)) {
             _uiState.update { it.copy(userMessage = "Escolhe um nome válido para a lista.") }
             return
         }
-        if (_uiState.value.customFavoriteLists.containsKey(trimmed)) {
-            _uiState.update { it.copy(userMessage = "Já existe uma lista chamada \"$trimmed\".") }
-            return
-        }
-
-        _uiState.update { state ->
-            state.copy(
-                customFavoriteLists = state.customFavoriteLists + (trimmed to emptySet()),
-                selectedFavoriteListName = trimmed,
-                userMessage = "Lista \"$trimmed\" criada!"
-            )
+        viewModelScope.launch {
+            socialRepository.createFavoriteList(userId, trimmed)
+                .onSuccess { created ->
+                    _uiState.update {
+                        it.copy(
+                            selectedFavoriteListId = created.id,
+                            userMessage = "Lista \"$trimmed\" criada!"
+                        )
+                    }
+                }
+                .onFailure {
+                    _uiState.update { it.copy(userMessage = "Não foi possível criar a lista.") }
+                }
         }
     }
 
-    fun deleteFavoriteList(listName: String) {
-        _uiState.update { state ->
-            val updated = state.customFavoriteLists - listName
-            val nextSelected = if (state.selectedFavoriteListName == listName) "Todas" else state.selectedFavoriteListName
-            state.copy(
-                customFavoriteLists = updated,
-                selectedFavoriteListName = nextSelected,
-                userMessage = "Lista \"$listName\" removida."
-            )
+    fun deleteFavoriteList(listId: String, listName: String) {
+        viewModelScope.launch {
+            socialRepository.deleteFavoriteList(listId)
+            _uiState.update { state ->
+                val nextSelected = if (state.selectedFavoriteListId == listId) null else state.selectedFavoriteListId
+                state.copy(
+                    selectedFavoriteListId = nextSelected,
+                    userMessage = "Lista \"$listName\" removida."
+                )
+            }
         }
     }
 
@@ -207,17 +288,20 @@ class ProfileViewModel @Inject constructor(
         _uiState.update { it.copy(recipeForListAssignment = null) }
     }
 
-    fun toggleRecipeInCustomList(recipeId: String, listName: String) {
-        _uiState.update { state ->
-            val currentSet = state.customFavoriteLists[listName] ?: emptySet()
-            val updatedSet = if (recipeId in currentSet) currentSet - recipeId else currentSet + recipeId
-            state.copy(
-                customFavoriteLists = state.customFavoriteLists + (listName to updatedSet)
-            )
+    fun toggleRecipeInCustomList(recipeId: String, listId: String) {
+        val userId = sessionManager.currentSession.userId ?: return
+        val targetList = _uiState.value.customFavoriteLists.firstOrNull { it.id == listId } ?: return
+        val alreadyIn = recipeId in targetList.recipeIds
+        viewModelScope.launch {
+            if (alreadyIn) {
+                socialRepository.removeRecipeFromList(userId, listId, recipeId)
+            } else {
+                socialRepository.addRecipeToList(userId, listId, recipeId)
+            }
         }
     }
 
-    // --- Amigos: Visualizar Perfil do Colega (Ícone "Olho") ---
+    // --- Amigos ---
     fun openFriendProfile(friend: FriendProfile) {
         _uiState.update { it.copy(inspectedFriend = friend) }
     }
@@ -226,7 +310,7 @@ class ProfileViewModel @Inject constructor(
         _uiState.update { it.copy(inspectedFriend = null) }
     }
 
-    // --- Partilha Direta de Receitas com Amigos ---
+    // --- Partilha Direta e Mensagens ---
     fun startSharingRecipe(recipe: Recipe) {
         _uiState.update { it.copy(recipeToShare = recipe, friendToShareWith = null) }
     }
@@ -239,27 +323,47 @@ class ProfileViewModel @Inject constructor(
         _uiState.update { it.copy(recipeToShare = null, friendToShareWith = null) }
     }
 
-    fun confirmShareRecipeWithFriend(recipe: Recipe, friend: FriendProfile, message: String) {
-        val record = SharedRecipeRecord(
-            id = UUID.randomUUID().toString(),
-            recipeTitle = recipe.title,
-            friendName = friend.displayName,
-            friendUsername = friend.username,
-            note = message.trim()
-        )
-        _uiState.update { state ->
-            state.copy(
-                recipeToShare = null,
-                friendToShareWith = null,
-                sharedHistory = listOf(record) + state.sharedHistory,
-                userMessage = "Receita \"${recipe.title}\" partilhada com @${friend.username}!"
-            )
+    fun confirmShareRecipeWithFriend(recipe: Recipe?, friend: FriendProfile, message: String) {
+        val session = sessionManager.currentSession
+        val userId = session.userId ?: return
+        viewModelScope.launch {
+            socialRepository.sendMessage(
+                senderId = userId,
+                senderName = session.displayName ?: "Chef CookTok",
+                senderUsername = session.username ?: userId,
+                recipientId = friend.id,
+                recipeId = recipe?.id,
+                recipeTitle = recipe?.title,
+                text = message.trim().ifBlank {
+                    if (recipe != null) "Partilhei esta receita contigo!" else ""
+                }
+            ).onSuccess { saved ->
+                _uiState.update { state ->
+                    state.copy(
+                        recipeToShare = null,
+                        friendToShareWith = null,
+                        messages = listOf(saved) + state.messages,
+                        userMessage = if (recipe != null) {
+                            "Receita \"${recipe.title}\" partilhada com @${friend.username}!"
+                        } else {
+                            "Mensagem enviada para @${friend.username}!"
+                        }
+                    )
+                }
+            }.onFailure {
+                _uiState.update {
+                    it.copy(
+                        recipeToShare = null,
+                        friendToShareWith = null,
+                        userMessage = "Erro ao enviar (social-service indisponível)."
+                    )
+                }
+            }
         }
     }
 
-    // --- Modo Visitante (Sem Conta) vs. Conta Registada ---
-    fun setGuestMode(isGuest: Boolean) {
-        _uiState.update { it.copy(isGuest = isGuest) }
+    fun logout() {
+        sessionManager.enterGuestMode()
     }
 
     fun clearUserMessage() {

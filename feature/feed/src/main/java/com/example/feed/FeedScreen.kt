@@ -7,6 +7,7 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Group
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.WifiOff
 import androidx.compose.material3.*
@@ -27,6 +28,8 @@ import androidx.hilt.navigation.compose.hiltViewModel
 @Composable
 fun FeedScreen(
     viewModel: FeedViewModel = hiltViewModel(),
+    targetRecipeId: String? = null,
+    onTargetRecipeConsumed: () -> Unit = {},
     onNavigateToAuth: () -> Unit = {}
 ) {
     val state by viewModel.uiState.collectAsState()
@@ -66,20 +69,50 @@ fun FeedScreen(
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Text(
-                            text = "Nenhum CookTok encontrado para estes filtros.",
+                            text = if (state.isOfflineFallback) {
+                                "Sem ligação ao servidor e sem receitas em cache local."
+                            } else {
+                                "Nenhum CookTok encontrado para estes filtros."
+                            },
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                             textAlign = TextAlign.Center
                         )
                         Spacer(modifier = Modifier.height(12.dp))
-                        Button(onClick = { viewModel.resetFilters() }) {
-                            Text("Limpar Filtros")
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(onClick = { viewModel.resetFilters() }) {
+                                Text("Limpar Filtros")
+                            }
+                            OutlinedButton(onClick = { viewModel.refreshFeedFromBackend() }) {
+                                Icon(Icons.Default.Refresh, contentDescription = null)
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Atualizar")
+                            }
                         }
                     }
                 }
 
                 else -> {
                     val pagerState = rememberPagerState(pageCount = { state.feedItems.size })
+
+                    // Deep-link de notificação: posiciona o pager diretamente na receita recebida
+                    LaunchedEffect(targetRecipeId, state.feedItems) {
+                        if (targetRecipeId != null && state.feedItems.isNotEmpty()) {
+                            val idx = state.feedItems.indexOfFirst { it.recipe.id == targetRecipeId }
+                            if (idx >= 0) {
+                                pagerState.scrollToPage(idx)
+                            }
+                            onTargetRecipeConsumed()
+                        }
+                    }
+
+                    // Regista visualização real quando o utilizador para numa página do Feed
+                    LaunchedEffect(pagerState.currentPage, state.feedItems) {
+                        val currentItem = state.feedItems.getOrNull(pagerState.currentPage)
+                        if (currentItem != null) {
+                            viewModel.onRecipeViewed(currentItem.recipe.id)
+                        }
+                    }
 
                     VerticalPager(
                         state = pagerState,
@@ -88,6 +121,7 @@ fun FeedScreen(
                         val item = state.feedItems[pageIndex]
                         CookTokFeedPage(
                             item = item,
+                            isCurrentPage = pagerState.currentPage == pageIndex,
                             isFollowingAuthor = item.recipe.authorId in state.followedAuthorIds,
                             isGuest = state.isGuest,
                             onToggleFollow = {
@@ -104,7 +138,7 @@ fun FeedScreen(
                 }
             }
 
-            // Barra Superior Flutuante: Amigos | Modo (Para Ti / Top Visitante) | Filtros Rating | Simular Visitante
+            // Barra Superior Flutuante: Amigos | Estado Sessão / Algoritmo | Filtros
             Row(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
@@ -113,16 +147,17 @@ fun FeedScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                // Botão Amigos (abre lista de amigos com ícone "Olho")
                 FilledTonalIconButton(onClick = { viewModel.setFriendsSheetOpen(true) }) {
-                    Icon(Icons.Default.Group, contentDescription = "Amigos")
+                    Icon(Icons.Default.Group, contentDescription = "Chefs & Amigos")
                 }
 
-                // Indicador do Algoritmo ativo + alternador rápido de Modo Visitante para testes
                 Surface(
-                    onClick = { viewModel.setGuestMode(!state.isGuest) },
+                    onClick = {
+                        if (state.isGuest) onNavigateToAuth()
+                        else viewModel.refreshFeedFromBackend()
+                    },
                     shape = RoundedCornerShape(20.dp),
-                    color = Color.Black.copy(alpha = 0.45f)
+                    color = Color.Black.copy(alpha = 0.52f)
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
@@ -138,7 +173,11 @@ fun FeedScreen(
                             Spacer(modifier = Modifier.width(6.dp))
                         }
                         Text(
-                            text = if (state.isGuest) "Top CookToks • Visitante" else "Para Ti • CookTok",
+                            text = if (state.isGuest) {
+                                "Top CookToks • Entrar"
+                            } else {
+                                "Para Ti • @${state.currentUsername ?: "chef"}"
+                            },
                             color = Color.White,
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Bold
@@ -146,7 +185,6 @@ fun FeedScreen(
                     }
                 }
 
-                // Botão Filtros por Rating / Categoria / Ordenação
                 BadgedBox(
                     badge = {
                         if (state.filterState.activeFiltersCount > 0) {
@@ -155,7 +193,7 @@ fun FeedScreen(
                     }
                 ) {
                     FilledTonalIconButton(onClick = { viewModel.setFilterSheetOpen(true) }) {
-                        Icon(Icons.Default.Tune, contentDescription = "Filtros por Rating")
+                        Icon(Icons.Default.Tune, contentDescription = "Filtros do Feed")
                     }
                 }
             }
@@ -177,7 +215,6 @@ fun FeedScreen(
             onAddComment = { text -> viewModel.addComment(item.recipe.id, text) },
             onLoginClick = {
                 viewModel.closeCommentsSheet()
-                viewModel.setGuestMode(false)
                 onNavigateToAuth()
             },
             onDismiss = { viewModel.closeCommentsSheet() }

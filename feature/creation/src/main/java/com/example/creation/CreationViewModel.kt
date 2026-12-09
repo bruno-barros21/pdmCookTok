@@ -3,8 +3,11 @@ package com.example.creation
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.RecipeRepository
+import com.example.data.SessionManager
+import com.example.model.Difficulty
+import com.example.model.Ingredient
+import com.example.model.Recipe
 import dagger.hilt.android.lifecycle.HiltViewModel
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -14,11 +17,20 @@ import javax.inject.Inject
 
 @HiltViewModel
 class CreationViewModel @Inject constructor(
-    @Suppress("unused") private val recipeRepository: RecipeRepository
+    private val recipeRepository: RecipeRepository,
+    private val sessionManager: SessionManager
 ) : ViewModel() {
 
-    private val _uiState = MutableStateFlow(CreationUiState())
+    private val _uiState = MutableStateFlow(CreationUiState(isGuest = sessionManager.currentSession.isGuest))
     val uiState: StateFlow<CreationUiState> = _uiState.asStateFlow()
+
+    init {
+        viewModelScope.launch {
+            sessionManager.session.collect { session ->
+                _uiState.update { it.copy(isGuest = session.isGuest) }
+            }
+        }
+    }
 
     // --- Seletor de Média (Galeria vs. Câmara para Foto e Vídeo Curto) ---
     fun openMediaPickerSheet() {
@@ -192,7 +204,14 @@ class CreationViewModel @Inject constructor(
         val validIngredients = state.ingredients.filter { it.name.isNotBlank() }
         val validSteps = state.preparationSteps.filter { it.instruction.isNotBlank() }
 
+        val session = sessionManager.currentSession
+        if (session.isGuest || session.userId.isNullOrBlank()) {
+            _uiState.update { it.copy(userMessage = "Inicia sessão para publicar receitas.") }
+            return
+        }
+
         val payload = NewRecipePayload(
+            authorId = session.userId!!,
             title = state.title.trim(),
             description = state.description.trim(),
             curiosities = state.curiosities.trim(),
@@ -203,44 +222,80 @@ class CreationViewModel @Inject constructor(
             ingredients = validIngredients,
             preparationSteps = validSteps,
             media = media,
-            locationTag = state.locationTag.trim()
+            locationTag = state.locationTag.trim(),
+            latitude = state.latitude,
+            longitude = state.longitude
         )
 
         viewModelScope.launch {
             _uiState.update { it.copy(isPosting = true, validationErrors = emptyList()) }
-            try {
-                // Ponto de integração com :core:data (Offline-First / Room + Retrofit):
-                // recipeRepository.createRecipe(payload.toDomainRecipe())
-                delay(350) // Simulação curta sem bloquear a Main Thread
 
-                _uiState.update { current ->
-    current.copy(
-        isPosting = false,
-        publishedRecipesSession = listOf(payload) + current.publishedRecipesSession,
-        selectedMedia = null,
-        title = "",
-        description = "",
-        curiosities = "",
-        prepTimeMinutesInput = "30",
-        servingsInput = "2",
-        difficulty = RecipeDifficultyOption.MEDIUM,
-        ingredients = listOf(DraftIngredient()),
-        preparationSteps = listOf(DraftPreparationStep()),
-        locationTag = "",
-        userMessage = "Receita \"${payload.title}\" publicada em \"Receitas Criadas\"!"
-    )
-    onPublishSuccess(payload) // 
-}
-                
-            } catch (e: Exception) {
-                // Networking defensivo (Semana 6): nunca deixar a app crashar se o backend estiver offline
-                _uiState.update {
-                    it.copy(
-                        isPosting = false,
-                        userMessage = "Sem ligação ao servidor. Tenta novamente ou verifica o Docker."
-                    )
-                }
+            // Passo 1: Upload do ficheiro multimédia para o media-service (com fallback gracioso)
+            val uploadResult = recipeRepository.uploadMedia(
+                uriString = payload.media.uriString,
+                isVideo = payload.media.type == MediaType.VIDEO,
+                ownerId = payload.authorId
+            )
+            val resolvedMediaUrl = uploadResult.getOrElse { payload.media.uriString }
+
+            // Passo 2: Publicar a receita no recipe-service (e guardar localmente em Room)
+            val domainRecipe = Recipe(
+                id = payload.id,
+                title = payload.title,
+                description = payload.description.ifBlank { "Receita de ${payload.title}" },
+                category = payload.category,
+                authorId = payload.authorId,
+                authorName = session.displayName ?: "Chef CookTok",
+                authorUsername = session.username ?: payload.authorId,
+                videoUrl = if (payload.media.type == MediaType.VIDEO) resolvedMediaUrl else null,
+                photoUrl = if (payload.media.type == MediaType.PHOTO) resolvedMediaUrl else null,
+                ingredients = payload.ingredients.map {
+                    Ingredient(id = it.id, name = it.name.trim(), quantity = it.quantity.trim())
+                },
+                steps = payload.preparationSteps.map { it.instruction.trim() },
+                durationMinutes = payload.prepTimeMinutes,
+                portions = payload.servings,
+                difficulty = when (payload.difficulty) {
+                    RecipeDifficultyOption.EASY -> Difficulty.EASY
+                    RecipeDifficultyOption.MEDIUM -> Difficulty.MEDIUM
+                    RecipeDifficultyOption.HARD -> Difficulty.HARD
+                },
+                curiosities = payload.curiosities.ifBlank { null },
+                locationName = payload.locationTag.ifBlank { null },
+                latitude = payload.latitude,
+                longitude = payload.longitude
+            )
+
+            val result = recipeRepository.createRecipe(domainRecipe)
+            val feedbackMessage = when {
+                result.isSuccess && uploadResult.isSuccess ->
+                    "Receita \"${payload.title}\" publicada com sucesso!"
+                result.isSuccess && uploadResult.isFailure ->
+                    "Receita publicada (media-service indisponível: media mantida localmente)."
+                else ->
+                    "Receita \"${payload.title}\" guardada localmente (servidor offline)."
             }
+
+            _uiState.update { current ->
+                current.copy(
+                    isPosting = false,
+                    publishedRecipesSession = listOf(payload) + current.publishedRecipesSession,
+                    selectedMedia = null,
+                    title = "",
+                    description = "",
+                    curiosities = "",
+                    prepTimeMinutesInput = "30",
+                    servingsInput = "2",
+                    difficulty = RecipeDifficultyOption.MEDIUM,
+                    ingredients = listOf(DraftIngredient()),
+                    preparationSteps = listOf(DraftPreparationStep()),
+                    locationTag = "",
+                    latitude = null,
+                    longitude = null,
+                    userMessage = feedbackMessage
+                )
+            }
+            onPublishSuccess(payload)
         }
     }
 
@@ -277,6 +332,18 @@ class CreationViewModel @Inject constructor(
     fun clearUserMessage() {
         _uiState.update { it.copy(userMessage = null) }
     }
-    fun onLocationTagChange(value: String) { _uiState.update { it.copy(locationTag = value) } }
+    fun onLocationTagChange(value: String) {
+        _uiState.update { it.copy(locationTag = value) }
+    }
+
+    fun onGpsLocationResolved(label: String, latitude: Double, longitude: Double) {
+        _uiState.update {
+            it.copy(
+                locationTag = label,
+                latitude = latitude,
+                longitude = longitude
+            )
+        }
+    }
 
 }
