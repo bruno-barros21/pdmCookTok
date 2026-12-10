@@ -1,5 +1,6 @@
 package com.example.search
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -9,24 +10,50 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 
+private val SearchEmerald = Color(0xFF1E8E52)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SearchScreen(
-    viewModel: SearchViewModel = hiltViewModel()
+    viewModel: SearchViewModel = hiltViewModel(),
+    openInventoryOnStart: Boolean = false,
+    onInventoryStartConsumed: () -> Unit = {},
+    onOpenRecipeInFeed: (String) -> Unit = {}
 ) {
     val state by viewModel.uiState.collectAsState()
 
+    LaunchedEffect(openInventoryOnStart) {
+        if (openInventoryOnStart) {
+            viewModel.selectSearchTarget(SearchTarget.RECIPES)
+            viewModel.setInventoryOpen(true)
+            onInventoryStartConsumed()
+        }
+    }
+
     Scaffold(
+        contentWindowInsets = WindowInsets.statusBars,
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
-                title = { Text("Pesquisar • CookTok", fontWeight = FontWeight.Bold) }
+                title = {
+                    Text(
+                        text = "Pesquisar",
+                        fontWeight = FontWeight.Bold,
+                        color = SearchEmerald
+                    )
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background
+                )
             )
         }
     ) { paddingValues ->
@@ -35,18 +62,10 @@ fun SearchScreen(
                 .fillMaxSize()
                 .padding(paddingValues)
                 .padding(horizontal = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-            contentPadding = PaddingValues(vertical = 12.dp)
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+            contentPadding = PaddingValues(top = 6.dp, bottom = 108.dp)
         ) {
-            // 1. Seletor Prévio: Receitas vs. Utilizadores
-            item {
-                SearchTargetSelector(
-                    selectedTarget = state.searchTarget,
-                    onTargetSelected = { viewModel.selectSearchTarget(it) }
-                )
-            }
-
-            // 2. Barra de Pesquisa (Lupa) + Botões Inventário e Filtros
+            // 1. Barra de Pesquisa estilo pílula Figma + Botões Inventário e Filtros
             item {
                 CookTokSearchBar(
                     query = state.query,
@@ -61,9 +80,20 @@ fun SearchScreen(
                 )
             }
 
+            // 2. Seletor Prévio: Receitas vs. Utilizadores
+            item {
+                SearchTargetSelector(
+                    selectedTarget = state.searchTarget,
+                    onTargetSelected = { viewModel.selectSearchTarget(it) }
+                )
+            }
+
             if (state.isLoading) {
                 item {
-                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    LinearProgressIndicator(
+                        modifier = Modifier.fillMaxWidth(),
+                        color = SearchEmerald
+                    )
                 }
             }
 
@@ -72,9 +102,10 @@ fun SearchScreen(
                 item {
                     Column {
                         Text(
-                            text = "Ingredientes no Inventário (obrigatórios):",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            text = "No teu Inventário (selecionados):",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = SearchEmerald,
+                            fontWeight = FontWeight.SemiBold
                         )
                         Spacer(modifier = Modifier.height(6.dp))
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -82,7 +113,13 @@ fun SearchScreen(
                                 InputChip(
                                     selected = true,
                                     onClick = { viewModel.toggleInventoryIngredient(ing) },
+                                    shape = RoundedCornerShape(50),
                                     label = { Text(ing) },
+                                    colors = InputChipDefaults.inputChipColors(
+                                        selectedContainerColor = SearchEmerald,
+                                        selectedLabelColor = Color.White,
+                                        selectedTrailingIconColor = Color.White
+                                    ),
                                     trailingIcon = {
                                         Icon(
                                             imageVector = Icons.Default.Close,
@@ -107,7 +144,19 @@ fun SearchScreen(
                 )
             }
 
-            // 5. Cabeçalho de Resultados
+            // 5. Atalho rápido "No teu Inventário" (grelha 3 colunas como no Figma!)
+            if (state.searchTarget == SearchTarget.RECIPES && state.query.isBlank()) {
+                item {
+                    QuickInventoryGridSection(
+                        ingredients = state.availableIngredients.take(9),
+                        selectedIngredients = state.selectedInventoryIngredients,
+                        onToggleIngredient = { viewModel.toggleInventoryIngredient(it) },
+                        onSeeMoreClick = { viewModel.setInventoryOpen(true) }
+                    )
+                }
+            }
+
+            // 6. Cabeçalho de Resultados
             item {
                 val count = if (state.searchTarget == SearchTarget.RECIPES) {
                     state.recipeResults.size
@@ -125,7 +174,7 @@ fun SearchScreen(
                 )
             }
 
-            // 6. Lista de Resultados (Receitas ou Utilizadores)
+            // 7. Lista de Resultados (Receitas ou Utilizadores)
             if (state.searchTarget == SearchTarget.RECIPES) {
                 if (state.recipeResults.isEmpty()) {
                     item {
@@ -186,6 +235,10 @@ fun SearchScreen(
         SearchedRecipeDetailSheet(
             item = recipeItem,
             selectedInventory = state.selectedInventoryIngredients,
+            onOpenInFeed = {
+                viewModel.closeRecipeDetail()
+                onOpenRecipeInFeed(recipeItem.recipe.id)
+            },
             onDismiss = { viewModel.closeRecipeDetail() }
         )
     }
@@ -202,8 +255,9 @@ fun SearchScreen(
 private fun EmptySearchPlaceholder(text: String) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
     ) {
         Text(
             text = text,

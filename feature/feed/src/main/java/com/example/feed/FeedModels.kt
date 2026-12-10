@@ -4,7 +4,7 @@ import com.example.model.Recipe
 import java.util.UUID
 
 enum class FeedSortMode(val label: String) {
-    COOKTOK_ALGORITHM("Algoritmo CookTok"),
+    COOKTOK_ALGORITHM("Para Ti"),
     HIGHEST_RATING("Melhor Rating"),
     MOST_LIKED("Mais Gostos"),
     MOST_VIEWED("Mais Vistas"),
@@ -51,11 +51,15 @@ data class FeedRecipeItem(
 data class FeedFilterState(
     val minRating: Float? = null,
     val selectedCategory: String? = null,
+    val maxDurationMinutes: Int? = null,
+    val selectedDifficulty: String? = null,
     val sortMode: FeedSortMode = FeedSortMode.COOKTOK_ALGORITHM
 ) {
     val activeFiltersCount: Int
         get() = (if (minRating != null) 1 else 0) +
             (if (selectedCategory != null) 1 else 0) +
+            (if (maxDurationMinutes != null) 1 else 0) +
+            (if (selectedDifficulty != null) 1 else 0) +
             (if (sortMode != FeedSortMode.COOKTOK_ALGORITHM) 1 else 0)
 }
 

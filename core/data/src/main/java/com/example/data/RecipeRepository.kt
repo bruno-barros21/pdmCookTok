@@ -6,6 +6,8 @@ import com.example.database.RecipeDao
 import com.example.database.RecipeEntity
 import com.example.database.toDomain
 import com.example.database.toEntity
+import com.example.model.Difficulty
+import com.example.model.Ingredient
 import com.example.model.Recipe
 import com.example.network.CookTokApi
 import com.example.network.InventorySearchRequestDto
@@ -65,28 +67,38 @@ class OfflineFirstRecipeRepository @Inject constructor(
         (if (query.isBlank()) recipeDao.observeAll() else recipeDao.searchRecipes(query))
             .map { entities -> entities.map(RecipeEntity::toDomain) }
 
-    override suspend fun refreshFeed(filter: String, userId: String?): Result<Unit> = runCatching {
-        val remoteDtos = cookTokApi.fetchFeed(filter = filter)
-        val effectiveUserId = userId ?: sessionManager.currentSession.userId
+    override suspend fun refreshFeed(filter: String, userId: String?): Result<Unit> {
+        val networkResult = runCatching {
+            val remoteDtos = cookTokApi.fetchFeed(filter = filter)
+            val effectiveUserId = userId ?: sessionManager.currentSession.userId
 
-        // Graceful degradation: se o social-service estiver em baixo, continua com likes locais
-        val likedIds = if (!effectiveUserId.isNullOrBlank()) {
-            runCatching { cookTokApi.fetchUserLikes(effectiveUserId).toSet() }.getOrNull()
-        } else {
-            null
+            // Graceful degradation: se o social-service estiver em baixo, continua com likes locais
+            val likedIds = if (!effectiveUserId.isNullOrBlank()) {
+                runCatching { cookTokApi.fetchUserLikes(effectiveUserId).toSet() }.getOrNull()
+            } else {
+                null
+            }
+
+            val entities = remoteDtos.map { dto ->
+                val existing = recipeDao.getById(dto.id)
+                val resolvedLiked = likedIds?.contains(dto.id) ?: existing?.isLiked ?: dto.isLiked
+                dto.toDomain()
+                    .copy(
+                        isFavorite = existing?.isFavorite ?: dto.isFavorite,
+                        isLiked = resolvedLiked
+                    )
+                    .toEntity()
+            }
+            recipeDao.upsertAll(entities)
         }
 
-        val entities = remoteDtos.map { dto ->
-            val existing = recipeDao.getById(dto.id)
-            val resolvedLiked = likedIds?.contains(dto.id) ?: existing?.isLiked ?: dto.isLiked
-            dto.toDomain()
-                .copy(
-                    isFavorite = existing?.isFavorite ?: dto.isFavorite,
-                    isLiked = resolvedLiked
-                )
-                .toEntity()
+        // Se o backend estiver offline e a cache local Room ainda estiver vazia,
+        // semeia receitas locais de demonstração para que o Feed nunca fique preso num ecrã vazio.
+        if (networkResult.isFailure && recipeDao.getAllOnce().isEmpty()) {
+            recipeDao.upsertAll(defaultOfflineSeedRecipes().map { it.toEntity() })
         }
-        recipeDao.upsertAll(entities)
+
+        return networkResult
     }
 
     override suspend fun fetchNewRecipesSince(since: Long): Result<List<Recipe>> = runCatching {
@@ -111,9 +123,16 @@ class OfflineFirstRecipeRepository @Inject constructor(
                 sortBy = sortBy
             )
         )
-        val recipes = remoteDtos.map { it.toDomain() }
-        recipeDao.upsertAll(recipes.map { it.toEntity() })
-        recipes
+        // Preserva os estados locais de isFavorite e isLiked ao atualizar Room
+        val mergedRecipes = remoteDtos.map { dto ->
+            val existing = recipeDao.getById(dto.id)
+            dto.toDomain().copy(
+                isFavorite = existing?.isFavorite ?: dto.isFavorite,
+                isLiked = existing?.isLiked ?: dto.isLiked
+            )
+        }
+        recipeDao.upsertAll(mergedRecipes.map { it.toEntity() })
+        mergedRecipes
     }.recoverCatching {
         // Fallback offline: filtra localmente no Room caso o recipe-service esteja inacessível
         val q = query.trim().lowercase()
@@ -175,6 +194,11 @@ class OfflineFirstRecipeRepository @Inject constructor(
         val updated = cookTokApi.registerRecipeView(recipeId).toDomain()
         recipeDao.updateViews(recipeId, updated.viewsCount)
         updated.viewsCount
+    }.recoverCatching {
+        val existing = recipeDao.getById(recipeId)
+        val incremented = (existing?.viewsCount ?: 0) + 1
+        recipeDao.updateViews(recipeId, incremented)
+        incremented
     }
 
     override suspend fun toggleFavorite(recipeId: String) {
@@ -193,4 +217,181 @@ class OfflineFirstRecipeRepository @Inject constructor(
         val response = cookTokApi.toggleLike(recipeId, LikeRequestDto(effectiveUserId))
         recipeDao.updateLike(recipeId, response.isLiked, response.likesCount)
     }
+
+    private fun defaultOfflineSeedRecipes(): List<Recipe> = listOf(
+        Recipe(
+            id = "rec_tacos",
+            title = "Tacos Mexicanos Crocantes",
+            description = "Tortilhas estaladiças recheadas com carne temperada, lima fresca e coentros.",
+            category = "Rápidas & Snacks",
+            authorId = "user_1",
+            authorName = "Chef Bruno",
+            authorUsername = "chef_bruno",
+            videoUrl = "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4",
+            photoUrl = "https://images.unsplash.com/photo-1551504734-5ee1c4a1479b?w=900",
+            ingredients = listOf(
+                Ingredient("ing_t1", "Carne Picada", "350", "g"),
+                Ingredient("ing_t2", "Tortilhas de Milho", "6", "un"),
+                Ingredient("ing_t3", "Queijo", "100", "g"),
+                Ingredient("ing_t4", "Cebola", "1", "un"),
+                Ingredient("ing_t5", "Tomate", "2", "un")
+            ),
+            steps = listOf(
+                "Saltear a carne picada com cebola, alho, cominhos e paprica fumada.",
+                "Aquecer as tortilhas numa frigideira com um fio de azeite até ficarem ligeiramente crocantes.",
+                "Rechear com carne, queijo derretido, tomate picado e finalizar com lima fresca."
+            ),
+            durationMinutes = 25,
+            portions = 2,
+            difficulty = Difficulty.MEDIUM,
+            curiosities = "A palavra 'taco' deriva de um termo espanhol antigo que significava 'pedaço' — referindo-se à forma como o recheio é envolvido pela tortilha.",
+            locationName = "Cidade do México",
+            viewsCount = 640,
+            likesCount = 48,
+            commentsCount = 6,
+            averageRating = 4.9f,
+            ratingsCount = 12,
+            createdAt = 1731554400000L
+        ),
+        Recipe(
+            id = "rec_1",
+            title = "Frango com Arroz Cremoso",
+            description = "Perfeito para aproveitar sobras do frigorífico em 20 minutos.",
+            category = "Tradicional",
+            authorId = "user_1",
+            authorName = "Chef Bruno",
+            authorUsername = "chef_bruno",
+            videoUrl = "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerEscapes.mp4",
+            photoUrl = "https://images.unsplash.com/photo-1604908176997-125f25cc6f3d?w=900",
+            ingredients = listOf(
+                Ingredient("ing_1", "Frango", "300", "g"),
+                Ingredient("ing_2", "Arroz", "200", "g"),
+                Ingredient("ing_3", "Alho", "2", "dentes"),
+                Ingredient("ing_4", "Natas", "100", "ml")
+            ),
+            steps = listOf(
+                "Cortar o frango em cubos e dourar com alho e azeite.",
+                "Juntar o arroz e envolver bem durante 2 minutos.",
+                "Adicionar água a ferver, cozinhar 15 minutos e finalizar com natas."
+            ),
+            durationMinutes = 20,
+            portions = 2,
+            difficulty = Difficulty.EASY,
+            curiosities = "Prato muito popular nas cozinhas universitárias portuguesas.",
+            locationName = "Porto, Portugal",
+            latitude = 41.1579,
+            longitude = -8.6291,
+            viewsCount = 340,
+            likesCount = 18,
+            commentsCount = 3,
+            averageRating = 4.5f,
+            ratingsCount = 8,
+            createdAt = 1731540000000L
+        ),
+        Recipe(
+            id = "rec_2",
+            title = "Massa Carbonara Autêntica",
+            description = "Sem natas! Apenas ovos, queijo pecorino e guanciale bem estaladiço.",
+            category = "Massas",
+            authorId = "user_2",
+            authorName = "Maria Silva",
+            authorUsername = "maria_cook",
+            videoUrl = "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerFun.mp4",
+            photoUrl = "https://images.unsplash.com/photo-1612874742237-6526221588e3?w=900",
+            ingredients = listOf(
+                Ingredient("ing_5", "Massa", "250", "g"),
+                Ingredient("ing_6", "Ovo", "3", "un"),
+                Ingredient("ing_7", "Queijo", "80", "g"),
+                Ingredient("ing_8", "Bacon", "150", "g")
+            ),
+            steps = listOf(
+                "Cozer a massa al dente em água com sal.",
+                "Fritar o bacon/guanciale até ficar bem estaladiço.",
+                "Misturar gemas com queijo pecorino e envolver na massa fora do lume."
+            ),
+            durationMinutes = 15,
+            portions = 2,
+            difficulty = Difficulty.MEDIUM,
+            curiosities = "Originária da região do Lácio, em Itália.",
+            locationName = "Roma, Itália",
+            latitude = 41.9028,
+            longitude = 12.4964,
+            viewsCount = 512,
+            likesCount = 34,
+            commentsCount = 5,
+            averageRating = 5.0f,
+            ratingsCount = 14,
+            createdAt = 1731543600000L
+        ),
+        Recipe(
+            id = "rec_3",
+            title = "Bacalhau à Brás Crocante",
+            description = "O clássico português com batata palha estaladiça e ovos cremosos.",
+            category = "Tradicional",
+            authorId = "user_3",
+            authorName = "Tiago Mendes",
+            authorUsername = "chef_tiago",
+            videoUrl = "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerJoyrides.mp4",
+            photoUrl = "https://images.unsplash.com/photo-1555939594-58d7cb561ad1?w=900",
+            ingredients = listOf(
+                Ingredient("ing_9", "Bacalhau", "400", "g"),
+                Ingredient("ing_10", "Batata", "250", "g"),
+                Ingredient("ing_11", "Cebola", "2", "un"),
+                Ingredient("ing_12", "Ovo", "4", "un"),
+                Ingredient("ing_13", "Azeite", "3", "c.s.")
+            ),
+            steps = listOf(
+                "Refogar a cebola em azeite até ficar translúcida.",
+                "Juntar o bacalhau desfiado e envolver com a batata palha.",
+                "Adicionar os ovos batidos em lume brando até ficar cremoso e finalizar com salsa."
+            ),
+            durationMinutes = 30,
+            portions = 4,
+            difficulty = Difficulty.MEDIUM,
+            curiosities = "Criado no Bairro Alto em Lisboa no século XIX.",
+            locationName = "Lisboa, Portugal",
+            latitude = 38.7223,
+            longitude = -9.1393,
+            viewsCount = 420,
+            likesCount = 29,
+            commentsCount = 4,
+            averageRating = 4.6f,
+            ratingsCount = 9,
+            createdAt = 1731547200000L
+        ),
+        Recipe(
+            id = "rec_4",
+            title = "Mousse de Chocolate Caseira",
+            description = "Apenas 3 ingredientes para uma mousse intensa e aveludada.",
+            category = "Sobremesas",
+            authorId = "user_4",
+            authorName = "Inês Costa",
+            authorUsername = "ines_pastelaria",
+            videoUrl = null,
+            photoUrl = "https://images.unsplash.com/photo-1541783245831-57d6fb0926d3?w=900",
+            ingredients = listOf(
+                Ingredient("ing_14", "Chocolate", "200", "g"),
+                Ingredient("ing_15", "Ovo", "4", "un"),
+                Ingredient("ing_16", "Açúcar", "60", "g")
+            ),
+            steps = listOf(
+                "Derreter o chocolate em banho-maria e deixar arrefecer ligeiramente.",
+                "Envolver as gemas no chocolate derretido.",
+                "Bater as claras em castelo com açúcar e incorporar suavemente antes de levar ao frio."
+            ),
+            durationMinutes = 25,
+            portions = 4,
+            difficulty = Difficulty.EASY,
+            curiosities = "Fica ainda melhor após 4 horas no frigorífico.",
+            locationName = "Coimbra, Portugal",
+            latitude = 40.2033,
+            longitude = -8.4103,
+            viewsCount = 290,
+            likesCount = 21,
+            commentsCount = 2,
+            averageRating = 4.8f,
+            ratingsCount = 7,
+            createdAt = 1731550800000L
+        )
+    )
 }

@@ -34,15 +34,28 @@ class FeedViewModel @Inject constructor(
     private val commentsCache = mutableMapOf<String, List<FeedComment>>()
     private val viewedInSession = mutableSetOf<String>()
 
+    /**
+     * Mantém a ordem estável dos itens já apresentados no VerticalPager para evitar que o
+     * Feed salte ou volte para cima quando views/likes/favoritos atualizam em Room.
+     * Só é recalculada quando o utilizador muda filtros/ordenação, faz refresh explícito
+     * ou inicia/termina sessão.
+     */
+    private var lockedOrderIds: List<String> = emptyList()
+    private var needsReshuffle: Boolean = true
+    private var lastSessionUserId: String? = null
+
     init {
-        observeSession()
         observeRecipesOfflineFirst()
-        refreshFeedFromBackend()
+        observeSession()
     }
 
     private fun observeSession() {
         viewModelScope.launch {
             sessionManager.session.collect { session ->
+                val sessionChanged = lastSessionUserId != session.userId ||
+                    _uiState.value.isGuest != session.isGuest
+                lastSessionUserId = session.userId
+
                 _uiState.update {
                     it.copy(
                         isGuest = session.isGuest,
@@ -50,13 +63,18 @@ class FeedViewModel @Inject constructor(
                         userPreferredCategories = session.preferredCategories.toSet()
                     )
                 }
+
+                if (sessionChanged) {
+                    needsReshuffle = true
+                }
+
                 if (!session.isGuest && !session.userId.isNullOrBlank()) {
                     loadUserSocialContext(session.userId!!)
-                    refreshFeedFromBackend(userId = session.userId)
+                    refreshFeedFromBackend(userId = session.userId, reshuffle = sessionChanged)
                 } else {
                     myRatingsByRecipe = emptyMap()
                     _uiState.update { it.copy(followedAuthorIds = emptySet()) }
-                    rebuildFeedItemsFromCache()
+                    refreshFeedFromBackend(userId = null, reshuffle = sessionChanged)
                 }
             }
         }
@@ -83,22 +101,27 @@ class FeedViewModel @Inject constructor(
                         friends = feedFriends
                     )
                 }
-                recomputeFeedOrderAndFilters()
+                // Atualiza sem baralhar a posição atual do utilizador no Pager
+                recomputeFeedOrderAndFilters(reshuffle = false)
             }
         }
         viewModelScope.launch {
             socialRepository.getUserRatings(userId).onSuccess { ratings ->
                 myRatingsByRecipe = ratings
-                rebuildFeedItemsFromCache()
+                rebuildFeedItemsFromCache(reshuffle = false)
             }
         }
     }
 
     fun refreshFeedFromBackend(
         filter: String = "recent",
-        userId: String? = sessionManager.currentSession.userId
+        userId: String? = sessionManager.currentSession.userId,
+        reshuffle: Boolean = true
     ) {
         viewModelScope.launch {
+            if (reshuffle) {
+                needsReshuffle = true
+            }
             val result = recipeRepository.refreshFeed(filter = filter, userId = userId)
             if (result.isFailure) {
                 _uiState.update {
@@ -123,19 +146,19 @@ class FeedViewModel @Inject constructor(
                         it.copy(
                             isLoading = false,
                             isOfflineFallback = true,
-                            userMessage = "Modo offline ativo: a mostrar dados locais disponíveis."
+                            userMessage = "Modo offline ativo: a mostrar receitas guardadas."
                         )
                     }
                 }
                 .collect { recipes ->
                     allRecipesCache = recipes
                     _uiState.update { it.copy(isLoading = false) }
-                    rebuildFeedItemsFromCache()
+                    rebuildFeedItemsFromCache(reshuffle = false)
                 }
         }
     }
 
-    private fun rebuildFeedItemsFromCache() {
+    private fun rebuildFeedItemsFromCache(reshuffle: Boolean = false) {
         allFeedItems = allRecipesCache.map { recipe ->
             val ingredients = recipe.ingredients.map { ing ->
                 val qty = listOf(ing.quantity, ing.unit).filter { it.isNotBlank() }.joinToString(" ")
@@ -164,7 +187,7 @@ class FeedViewModel @Inject constructor(
                 comments = commentsCache[recipe.id] ?: emptyList()
             )
         }
-        recomputeFeedOrderAndFilters()
+        recomputeFeedOrderAndFilters(reshuffle = reshuffle)
     }
 
     fun onRecipeViewed(recipeId: String) {
@@ -175,8 +198,8 @@ class FeedViewModel @Inject constructor(
         }
     }
 
-    // --- Algoritmo do CookTok + Filtros por Rating e Categoria ---
-    private fun recomputeFeedOrderAndFilters() {
+    // --- Algoritmo do CookTok + Filtros por Rating, Categoria, Duração e Dificuldade ---
+    private fun recomputeFeedOrderAndFilters(reshuffle: Boolean) {
         val state = _uiState.value
         val filters = state.filterState
 
@@ -184,49 +207,86 @@ class FeedViewModel @Inject constructor(
             val matchesRating = filters.minRating == null || item.averageRating >= filters.minRating
             val matchesCategory = filters.selectedCategory == null ||
                 item.category.equals(filters.selectedCategory, ignoreCase = true)
-            matchesRating && matchesCategory
+            val matchesDuration = filters.maxDurationMinutes == null ||
+                item.recipe.durationMinutes <= filters.maxDurationMinutes
+
+            val diffLabel = when (item.recipe.difficulty.name) {
+                "EASY" -> "Fácil"
+                "MEDIUM" -> "Média"
+                "HARD" -> "Difícil"
+                else -> item.recipe.difficulty.name
+            }
+            val matchesDifficulty = filters.selectedDifficulty == null ||
+                item.recipe.difficulty.name.equals(filters.selectedDifficulty, ignoreCase = true) ||
+                diffLabel.equals(filters.selectedDifficulty, ignoreCase = true)
+
+            matchesRating && matchesCategory && matchesDuration && matchesDifficulty
         }
 
-        val sorted = when (filters.sortMode) {
-            FeedSortMode.COOKTOK_ALGORITHM -> {
-                if (state.isGuest) {
-                    // Visitantes: ordenação por ratings, visualizações e interações
-                    filtered.sortedByDescending {
-                        (it.averageRating * 100f) + (it.viewsCount * 0.15f) + (it.likesCount * 5f)
-                    }
-                } else {
-                    // Utilizadores registados: interesses/categorias + autores seguidos + rating
-                    filtered.sortedByDescending { item ->
-                        val interestBonus = if (item.category in state.userPreferredCategories) 150f else 0f
-                        val followingBonus = if (item.recipe.authorId in state.followedAuthorIds) 100f else 0f
-                        interestBonus + followingBonus + (item.averageRating * 40f) + (item.likesCount * 3f)
-                    }
-                }
+        val shouldResort = reshuffle || needsReshuffle || lockedOrderIds.isEmpty()
+        val ordered: List<FeedRecipeItem> = if (shouldResort) {
+            val sorted = sortItems(filtered, state)
+            if (sorted.isNotEmpty()) {
+                lockedOrderIds = sorted.map { it.recipe.id }
+                needsReshuffle = false
             }
-            FeedSortMode.HIGHEST_RATING -> filtered.sortedByDescending { it.averageRating }
-            FeedSortMode.MOST_LIKED -> filtered.sortedByDescending { it.likesCount }
-            FeedSortMode.MOST_VIEWED -> filtered.sortedByDescending { it.viewsCount }
-            FeedSortMode.NEWEST -> filtered.sortedByDescending { it.recipe.createdAt }
+            sorted
+        } else {
+            val byId = filtered.associateBy { it.recipe.id }
+            val existingInOrder = lockedOrderIds.mapNotNull { byId[it] }
+            val existingIdSet = existingInOrder.map { it.recipe.id }.toSet()
+            val newlyAdded = filtered.filter { it.recipe.id !in existingIdSet }
+                .sortedByDescending { it.recipe.createdAt }
+            // Novas receitas aparecem no fim para não deslocar o índice da página atual,
+            // a menos que o utilizador abra diretamente via targetRecipeId.
+            val combined = existingInOrder + newlyAdded
+            if (newlyAdded.isNotEmpty()) {
+                lockedOrderIds = combined.map { it.recipe.id }
+            }
+            combined
         }
 
         val refreshedDetail = state.selectedRecipeForDetails?.let { open ->
-            sorted.firstOrNull { it.recipe.id == open.recipe.id } ?: open
+            ordered.firstOrNull { it.recipe.id == open.recipe.id } ?: open
         }
         val refreshedComments = state.selectedRecipeForComments?.let { open ->
-            sorted.firstOrNull { it.recipe.id == open.recipe.id } ?: open
+            ordered.firstOrNull { it.recipe.id == open.recipe.id } ?: open
         }
         val refreshedRating = state.selectedRecipeForRating?.let { open ->
-            sorted.firstOrNull { it.recipe.id == open.recipe.id } ?: open
+            ordered.firstOrNull { it.recipe.id == open.recipe.id } ?: open
         }
 
         _uiState.update {
             it.copy(
-                feedItems = sorted,
+                feedItems = ordered,
                 selectedRecipeForDetails = refreshedDetail,
                 selectedRecipeForComments = refreshedComments,
                 selectedRecipeForRating = refreshedRating
             )
         }
+    }
+
+    private fun sortItems(
+        filtered: List<FeedRecipeItem>,
+        state: FeedUiState
+    ): List<FeedRecipeItem> = when (state.filterState.sortMode) {
+        FeedSortMode.COOKTOK_ALGORITHM -> {
+            if (state.isGuest) {
+                filtered.sortedByDescending {
+                    (it.averageRating * 100f) + (it.viewsCount * 0.15f) + (it.likesCount * 5f)
+                }
+            } else {
+                filtered.sortedByDescending { item ->
+                    val interestBonus = if (item.category in state.userPreferredCategories) 150f else 0f
+                    val followingBonus = if (item.recipe.authorId in state.followedAuthorIds) 100f else 0f
+                    interestBonus + followingBonus + (item.averageRating * 40f) + (item.likesCount * 3f)
+                }
+            }
+        }
+        FeedSortMode.HIGHEST_RATING -> filtered.sortedByDescending { it.averageRating }
+        FeedSortMode.MOST_LIKED -> filtered.sortedByDescending { it.likesCount }
+        FeedSortMode.MOST_VIEWED -> filtered.sortedByDescending { it.viewsCount }
+        FeedSortMode.NEWEST -> filtered.sortedByDescending { it.recipe.createdAt }
     }
 
     // --- Botão Seguir Dinâmico ---
@@ -345,7 +405,7 @@ class FeedViewModel @Inject constructor(
                             userMessage = "Avaliação de ${res.userRating} ★ registada!"
                         )
                     }
-                    rebuildFeedItemsFromCache()
+                    rebuildFeedItemsFromCache(reshuffle = false)
                 }
                 .onFailure {
                     _uiState.update {
@@ -371,7 +431,7 @@ class FeedViewModel @Inject constructor(
                 .onSuccess { comments ->
                     commentsCache[item.recipe.id] = comments.map { it.toFeedComment() }
                     _uiState.update { it.copy(isLoadingComments = false) }
-                    rebuildFeedItemsFromCache()
+                    rebuildFeedItemsFromCache(reshuffle = false)
                 }
                 .onFailure {
                     _uiState.update {
@@ -408,7 +468,7 @@ class FeedViewModel @Inject constructor(
             ).onSuccess { saved ->
                 val current = commentsCache[recipeId].orEmpty()
                 commentsCache[recipeId] = listOf(saved.toFeedComment()) + current
-                rebuildFeedItemsFromCache()
+                rebuildFeedItemsFromCache(reshuffle = false)
             }.onFailure {
                 _uiState.update {
                     it.copy(userMessage = "Não foi possível publicar o comentário (social-service offline).")
@@ -454,7 +514,7 @@ class FeedViewModel @Inject constructor(
                 isFilterSheetOpen = false
             )
         }
-        recomputeFeedOrderAndFilters()
+        recomputeFeedOrderAndFilters(reshuffle = true)
     }
 
     fun resetFilters() {
@@ -464,7 +524,7 @@ class FeedViewModel @Inject constructor(
                 isFilterSheetOpen = false
             )
         }
-        recomputeFeedOrderAndFilters()
+        recomputeFeedOrderAndFilters(reshuffle = true)
     }
 
     // --- Amigos ---
@@ -474,7 +534,6 @@ class FeedViewModel @Inject constructor(
             if (!userId.isNullOrBlank()) {
                 loadUserSocialContext(userId)
             } else {
-                // Visitantes podem consultar utilizadores registados disponíveis
                 viewModelScope.launch {
                     userRepository.searchUsers("").onSuccess { users ->
                         val mapped = users.map { u ->

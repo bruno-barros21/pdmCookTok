@@ -1,13 +1,16 @@
 package com.example.profile
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.*
@@ -16,17 +19,29 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
 import com.example.model.FavoriteList
 import com.example.model.Recipe
 import java.util.Locale
 
+private val Emerald = Color(0xFF1E8E52)
+private val EmeraldDark = Color(0xFF156E3E)
+
+private fun difficultyPt(raw: String): String = when (raw.uppercase(Locale.US)) {
+    "EASY" -> "Fácil"
+    "MEDIUM" -> "Média"
+    "HARD" -> "Difícil"
+    else -> raw
+}
+
 /**
  * Ecrã exibido quando o utilizador está em Modo Visitante (sem conta).
- * Cumpre a regra: "Utilizadores sem conta não poderão ter acesso ao Perfil sem criar conta."
  */
 @Composable
 fun GuestProfileGate(
@@ -51,7 +66,7 @@ fun GuestProfileGate(
                     imageVector = Icons.Default.Lock,
                     contentDescription = null,
                     modifier = Modifier.size(40.dp),
-                    tint = MaterialTheme.colorScheme.onPrimaryContainer
+                    tint = Emerald
                 )
             }
         }
@@ -68,7 +83,7 @@ fun GuestProfileGate(
         Spacer(modifier = Modifier.height(8.dp))
 
         Text(
-            text = "Como visitante podes explorar receitas no Feed e pesquisar conteúdos, mas precisas de criar conta para aceder ao teu Perfil, guardar listas de favoritos, partilhar receitas com amigos e publicar.",
+            text = "Como visitante podes explorar receitas no Feed e pesquisar conteúdos, mas precisas de criar conta para aceder ao teu Perfil, listas de favoritos, amigos e publicações.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center
@@ -78,26 +93,35 @@ fun GuestProfileGate(
 
         Button(
             onClick = onCreateAccountClick,
-            modifier = Modifier.fillMaxWidth()
+            shape = RoundedCornerShape(14.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = Emerald),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp)
         ) {
             Icon(Icons.Default.PersonAdd, contentDescription = null)
             Spacer(modifier = Modifier.width(8.dp))
-            Text("Criar Conta CookTok")
+            Text("Criar Conta CookTok", fontWeight = FontWeight.Bold)
         }
 
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(10.dp))
 
         OutlinedButton(
             onClick = onLoginClick,
-            modifier = Modifier.fillMaxWidth()
+            shape = RoundedCornerShape(14.dp),
+            border = BorderStroke(1.5.dp, Emerald),
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = Emerald),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp)
         ) {
-            Text("Já tenho conta • Iniciar Sessão")
+            Text("Já tenho conta • Iniciar Sessão", fontWeight = FontWeight.SemiBold)
         }
     }
 }
 
 /**
- * Cabeçalho do Perfil Pessoal com Nome, @username, secção "Sobre mim" e botão Lápis.
+ * Cabeçalho Verde Esmeralda do Perfil + Cartão "Sobre mim" (diretamente inspirado no Figma Perfil!).
  */
 @Composable
 fun ProfileHeaderCard(
@@ -107,30 +131,35 @@ fun ProfileHeaderCard(
     onEditClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Card(
+    Column(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-        )
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Column(modifier = Modifier.padding(16.dp)) {
+        // Banner Verde Esmeralda sólido (como no Figma!)
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(18.dp),
+            color = Emerald,
+            shadowElevation = 4.dp
+        ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 16.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // Avatar com iniciais
                 Surface(
-                    modifier = Modifier.size(72.dp),
+                    modifier = Modifier.size(64.dp),
                     shape = CircleShape,
-                    color = MaterialTheme.colorScheme.primary
+                    color = Color.White.copy(alpha = 0.22f),
+                    border = BorderStroke(2.dp, Color.White)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Text(
                             text = user.displayName.take(2).uppercase(),
                             style = MaterialTheme.typography.headlineSmall,
                             fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onPrimary
+                            color = Color.White
                         )
                     }
                 }
@@ -139,8 +168,9 @@ fun ProfileHeaderCard(
 
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = user.displayName,
+                        text = user.displayName.ifBlank { "Chef CookTok" },
                         style = MaterialTheme.typography.titleLarge,
+                        color = Color.White,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -148,48 +178,54 @@ fun ProfileHeaderCard(
                     Text(
                         text = "@${user.username}",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.primary,
+                        color = Color.White.copy(alpha = 0.85f),
                         fontWeight = FontWeight.Medium
                     )
                 }
 
-                // Botão Lápis para editar Nome, @username e Sobre mim
-                FilledTonalIconButton(onClick = onEditClick) {
+                IconButton(onClick = onEditClick) {
                     Icon(
                         imageVector = Icons.Default.Edit,
-                        contentDescription = "Editar Perfil (Lápis)"
+                        contentDescription = "Editar Perfil",
+                        tint = Color.White
                     )
                 }
             }
+        }
 
-            Spacer(modifier = Modifier.height(14.dp))
+        // Cartão branco elevado "Sobre mim" + contadores sociais
+        ElevatedCard(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(16.dp),
+            colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.surface),
+            elevation = CardDefaults.elevatedCardElevation(defaultElevation = 2.dp)
+        ) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                Text(
+                    text = "Sobre mim",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = user.bio.ifBlank { "Ainda sem descrição pessoal. Carrega no lápis para adicionar a tua bio!" },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
 
-            // Secção "Sobre mim"
-            Text(
-                text = "Sobre mim",
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = user.bio.ifBlank { "Ainda sem descrição pessoal." },
-                style = MaterialTheme.typography.bodyMedium
-            )
+                Spacer(modifier = Modifier.height(14.dp))
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Spacer(modifier = Modifier.height(12.dp))
 
-            Spacer(modifier = Modifier.height(14.dp))
-            HorizontalDivider()
-            Spacer(modifier = Modifier.height(10.dp))
-
-            // Contadores sociais
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceEvenly
-            ) {
-                ProfileStatCounter(value = recipesCount.toString(), label = "Receitas")
-                ProfileStatCounter(value = friendsCount.toString(), label = "Amigos")
-                ProfileStatCounter(value = user.followersCount.toString(), label = "Seguidores")
-                ProfileStatCounter(value = user.followingCount.toString(), label = "A Seguir")
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceEvenly
+                ) {
+                    ProfileStatCounter(value = recipesCount.toString(), label = "Receitas")
+                    ProfileStatCounter(value = friendsCount.toString(), label = "Amigos")
+                    ProfileStatCounter(value = user.followersCount.toString(), label = "Seguidores")
+                    ProfileStatCounter(value = user.followingCount.toString(), label = "A Seguir")
+                }
             }
         }
     }
@@ -201,7 +237,8 @@ private fun ProfileStatCounter(value: String, label: String) {
         Text(
             text = value,
             style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold
+            fontWeight = FontWeight.Bold,
+            color = Emerald
         )
         Text(
             text = label,
@@ -212,8 +249,7 @@ private fun ProfileStatCounter(value: String, label: String) {
 }
 
 /**
- * Página / Modal de Edição de Perfil aberta ao clicar no ícone Lápis.
- * Permite alterar o Nome de exibição, o @username e o texto "Sobre mim".
+ * Modal de Edição de Perfil com .imePadding() e scroll seguro.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -229,15 +265,23 @@ fun EditProfileBottomSheet(
         mutableStateOf(user.preferredCategories.toSet())
     }
 
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        containerColor = MaterialTheme.colorScheme.surface
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .imePadding()
+                .navigationBarsPadding()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 12.dp)
         ) {
             Text(
                 text = "Editar Perfil",
                 style = MaterialTheme.typography.titleLarge,
+                color = Emerald,
                 fontWeight = FontWeight.Bold
             )
             Spacer(modifier = Modifier.height(16.dp))
@@ -246,6 +290,7 @@ fun EditProfileBottomSheet(
                 value = displayName,
                 onValueChange = { displayName = it },
                 label = { Text("Nome") },
+                shape = RoundedCornerShape(12.dp),
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -257,6 +302,7 @@ fun EditProfileBottomSheet(
                 onValueChange = { username = it },
                 label = { Text("Identificador (@username)") },
                 prefix = { Text("@") },
+                shape = RoundedCornerShape(12.dp),
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -267,6 +313,7 @@ fun EditProfileBottomSheet(
                 value = bio,
                 onValueChange = { bio = it },
                 label = { Text("Sobre mim") },
+                shape = RoundedCornerShape(12.dp),
                 minLines = 3,
                 maxLines = 5,
                 modifier = Modifier.fillMaxWidth()
@@ -292,6 +339,12 @@ fun EditProfileBottomSheet(
                                 selectedInterests + category
                             }
                         },
+                        shape = RoundedCornerShape(50),
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = Emerald,
+                            selectedLabelColor = Color.White,
+                            selectedLeadingIconColor = Color.White
+                        ),
                         leadingIcon = if (selected) {
                             { Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
                         } else null,
@@ -310,30 +363,35 @@ fun EditProfileBottomSheet(
                     Text("Cancelar")
                 }
                 Spacer(modifier = Modifier.width(8.dp))
-                Button(onClick = { onSave(displayName, username, bio, selectedInterests.toList()) }) {
-                    Text("Aplicar Alterações")
+                Button(
+                    onClick = { onSave(displayName, username, bio, selectedInterests.toList()) },
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Emerald)
+                ) {
+                    Text("Aplicar Alterações", fontWeight = FontWeight.Bold)
                 }
             }
 
-            Spacer(modifier = Modifier.height(24.dp))
+            Spacer(modifier = Modifier.height(16.dp))
         }
     }
 }
 
 /**
- * Dashboard de Estatísticas do Criador (visualizações, likes, comentários e histograma de 0 a 5 estrelas).
+ * Dashboard de Estatísticas do Criador (visualizações, likes, comentários e histograma 0..5 estrelas).
  */
 @Composable
 fun CreatorStatsDashboard(
     stats: CreatorStats,
     modifier: Modifier = Modifier
 ) {
-    Card(
+    ElevatedCard(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f)
-        )
+        colors = CardDefaults.elevatedCardColors(
+            containerColor = MaterialTheme.colorScheme.surface
+        ),
+        elevation = CardDefaults.elevatedCardElevation(defaultElevation = 2.dp)
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Row(
@@ -346,15 +404,18 @@ fun CreatorStatsDashboard(
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold
                 )
-                AssistChip(
-                    onClick = {},
-                    label = {
-                        Text(
-                            text = String.format(Locale.US, "%.1f ★", stats.averageRating),
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                )
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = MaterialTheme.colorScheme.primaryContainer
+                ) {
+                    Text(
+                        text = String.format(Locale.US, "%.1f ★", stats.averageRating),
+                        color = EmeraldDark,
+                        fontWeight = FontWeight.Bold,
+                        style = MaterialTheme.typography.labelLarge,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
             }
 
             if (stats.degraded) {
@@ -423,6 +484,8 @@ fun CreatorStatsDashboard(
                     )
                     LinearProgressIndicator(
                         progress = { fraction },
+                        color = Emerald,
+                        trackColor = MaterialTheme.colorScheme.surfaceVariant,
                         modifier = Modifier
                             .weight(1f)
                             .height(8.dp)
@@ -451,7 +514,7 @@ private fun MetricBox(
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surface
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
     ) {
         Column(
             modifier = Modifier.padding(10.dp),
@@ -460,7 +523,7 @@ private fun MetricBox(
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
+                tint = Emerald,
                 modifier = Modifier.size(20.dp)
             )
             Spacer(modifier = Modifier.height(4.dp))
@@ -475,35 +538,68 @@ private fun MetricBox(
 }
 
 /**
- * Cartão de Receita usado tanto nas "Receitas Criadas" como nos "Favoritos".
+ * Cartão de Receita com miniatura fotográfica (clicável para abrir no Feed!).
  */
 @Composable
 fun RecipeProfileCard(
     recipe: Recipe,
     showAddToCustomListButton: Boolean,
+    onCardClick: () -> Unit = {},
     onAddToCustomListClick: (() -> Unit)? = null,
     onShareClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Card(
-        modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp)
+    ElevatedCard(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(onClick = onCardClick),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.elevatedCardElevation(defaultElevation = 2.dp)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(14.dp),
+                .padding(12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            Box(
+                modifier = Modifier
+                    .size(64.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(MaterialTheme.colorScheme.primaryContainer),
+                contentAlignment = Alignment.Center
+            ) {
+                if (!recipe.photoUrl.isNullOrBlank()) {
+                    AsyncImage(
+                        model = recipe.photoUrl,
+                        contentDescription = recipe.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Default.RestaurantMenu,
+                        contentDescription = null,
+                        tint = Emerald
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.width(12.dp))
+
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = recipe.title,
                     style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
-                Spacer(modifier = Modifier.height(4.dp))
+                Spacer(modifier = Modifier.height(3.dp))
                 Text(
-                    text = "Dificuldade: ${recipe.difficulty} • ${recipe.durationMinutes} min",
+                    text = "${difficultyPt(recipe.difficulty.name)} • ${recipe.durationMinutes} min • ${recipe.viewsCount} vistas",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -513,7 +609,8 @@ fun RecipeProfileCard(
                 IconButton(onClick = onAddToCustomListClick) {
                     Icon(
                         imageVector = Icons.Default.BookmarkAdd,
-                        contentDescription = "Organizar nas Listas de Favoritos"
+                        contentDescription = "Organizar nas Listas de Favoritos",
+                        tint = Emerald
                     )
                 }
             }
@@ -521,7 +618,8 @@ fun RecipeProfileCard(
             IconButton(onClick = onShareClick) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.Send,
-                    contentDescription = "Partilhar Receita com Amigo"
+                    contentDescription = "Partilhar Receita com Amigo",
+                    tint = Emerald
                 )
             }
         }
@@ -529,7 +627,7 @@ fun RecipeProfileCard(
 }
 
 /**
- * Perfil de um Colega/Amigo aberto ao clicar no ícone "Olho", em semelhança ao perfil pessoal.
+ * Perfil de um Colega/Amigo aberto ao clicar no ícone "Olho".
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -538,50 +636,80 @@ fun FriendProfileModal(
     onDismiss: () -> Unit,
     onShareWithFriendClick: () -> Unit
 ) {
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        containerColor = MaterialTheme.colorScheme.surface
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .navigationBarsPadding()
                 .padding(horizontal = 20.dp, vertical = 8.dp)
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Surface(
-                    modifier = Modifier.size(64.dp),
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.tertiaryContainer
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                color = Emerald
+            ) {
+                Row(
+                    modifier = Modifier.padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
+                    Surface(
+                        modifier = Modifier.size(58.dp),
+                        shape = CircleShape,
+                        color = Color.White.copy(alpha = 0.22f),
+                        border = BorderStroke(1.5.dp, Color.White)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                text = friend.displayName.take(2).uppercase(),
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = friend.displayName.take(2).uppercase(),
+                            text = friend.displayName,
                             style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onTertiaryContainer
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "@${friend.username}",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = Color.White.copy(alpha = 0.85f)
                         )
                     }
-                }
-                Spacer(modifier = Modifier.width(14.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = friend.displayName,
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = "@${friend.username}",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                }
-                FilledTonalButton(onClick = onShareWithFriendClick) {
-                    Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Partilhar")
+                    Surface(
+                        onClick = onShareWithFriendClick,
+                        shape = RoundedCornerShape(50),
+                        color = Color.White
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                Icons.AutoMirrored.Filled.Send,
+                                contentDescription = null,
+                                tint = EmeraldDark,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text("Partilhar", color = EmeraldDark, fontWeight = FontWeight.Bold)
+                        }
+                    }
                 }
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
-            Text(text = "Sobre mim", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
-            Text(text = friend.bio, style = MaterialTheme.typography.bodyMedium)
+            Spacer(modifier = Modifier.height(14.dp))
+            Text(text = "Sobre mim", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+            Text(text = friend.bio.ifBlank { "Chef da comunidade CookTok." }, style = MaterialTheme.typography.bodyMedium)
 
             Spacer(modifier = Modifier.height(12.dp))
             Row(
@@ -617,11 +745,11 @@ fun FriendProfileModal(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     items(friend.publishedRecipes) { recipe ->
-                        Card(modifier = Modifier.fillMaxWidth()) {
+                        Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp)) {
                             Column(modifier = Modifier.padding(12.dp)) {
                                 Text(recipe.title, fontWeight = FontWeight.Bold)
                                 Text(
-                                    text = "Dificuldade: ${recipe.difficulty} • ${recipe.durationMinutes} min",
+                                    text = "Dificuldade: ${difficultyPt(recipe.difficulty.name)} • ${recipe.durationMinutes} min",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -631,13 +759,13 @@ fun FriendProfileModal(
                 }
             }
 
-            Spacer(modifier = Modifier.height(24.dp))
+            Spacer(modifier = Modifier.height(20.dp))
         }
     }
 }
 
 /**
- * Diálogo para associar uma receita favorita a uma ou mais listas personalizadas (ex: Lasanhas, Sobremesas).
+ * Diálogo para associar uma receita favorita a uma ou mais listas personalizadas.
  */
 @Composable
 fun ManageRecipeListsDialog(
@@ -648,7 +776,8 @@ fun ManageRecipeListsDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Guardar \"${recipe.title}\" em:") },
+        shape = RoundedCornerShape(22.dp),
+        title = { Text("Guardar \"${recipe.title}\" em:", fontWeight = FontWeight.Bold) },
         text = {
             if (customLists.isEmpty()) {
                 Text("Ainda não criaste listas personalizadas. Usa o botão '+ Nova Lista' nos Favoritos.")
@@ -665,7 +794,8 @@ fun ManageRecipeListsDialog(
                         ) {
                             Checkbox(
                                 checked = isChecked,
-                                onCheckedChange = { onToggleList(favList.id) }
+                                onCheckedChange = { onToggleList(favList.id) },
+                                colors = CheckboxDefaults.colors(checkedColor = Emerald)
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(text = favList.name, style = MaterialTheme.typography.bodyLarge)
@@ -676,7 +806,7 @@ fun ManageRecipeListsDialog(
         },
         confirmButton = {
             TextButton(onClick = onDismiss) {
-                Text("Concluir")
+                Text("Concluir", color = Emerald, fontWeight = FontWeight.Bold)
             }
         }
     )
@@ -697,7 +827,8 @@ fun ShareRecipeDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Partilhar / Enviar Mensagem") },
+        shape = RoundedCornerShape(22.dp),
+        title = { Text("Partilhar / Enviar Mensagem", fontWeight = FontWeight.Bold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (preselectedRecipe == null) {
@@ -710,7 +841,8 @@ fun ShareRecipeDialog(
                     ) {
                         RadioButton(
                             selected = selectedRecipe == null,
-                            onClick = { selectedRecipe = null }
+                            onClick = { selectedRecipe = null },
+                            colors = RadioButtonDefaults.colors(selectedColor = Emerald)
                         )
                         Text("Apenas mensagem de texto")
                     }
@@ -723,7 +855,8 @@ fun ShareRecipeDialog(
                         ) {
                             RadioButton(
                                 selected = selectedRecipe?.id == recipe.id,
-                                onClick = { selectedRecipe = recipe }
+                                onClick = { selectedRecipe = recipe },
+                                colors = RadioButtonDefaults.colors(selectedColor = Emerald)
                             )
                             Text(recipe.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
@@ -733,19 +866,28 @@ fun ShareRecipeDialog(
                 }
 
                 if (preselectedFriend == null) {
-                    Text("Seleciona o amigo:", fontWeight = FontWeight.SemiBold)
-                    friends.forEach { friend ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { selectedFriend = friend },
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            RadioButton(
-                                selected = selectedFriend?.id == friend.id,
-                                onClick = { selectedFriend = friend }
-                            )
-                            Text("${friend.displayName} (@${friend.username})")
+                    if (friends.isEmpty()) {
+                        Text(
+                            text = "Segue primeiro um chef no Feed para lhe poderes enviar receitas.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        Text("Seleciona o amigo:", fontWeight = FontWeight.SemiBold)
+                        friends.forEach { friend ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { selectedFriend = friend },
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                RadioButton(
+                                    selected = selectedFriend?.id == friend.id,
+                                    onClick = { selectedFriend = friend },
+                                    colors = RadioButtonDefaults.colors(selectedColor = Emerald)
+                                )
+                                Text("${friend.displayName} (@${friend.username})")
+                            }
                         }
                     }
                 } else {
@@ -756,6 +898,7 @@ fun ShareRecipeDialog(
                     value = note,
                     onValueChange = { note = it },
                     label = { Text("Mensagem") },
+                    shape = RoundedCornerShape(12.dp),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -770,7 +913,9 @@ fun ShareRecipeDialog(
                     if (f != null) {
                         onConfirmShare(selectedRecipe, f, note)
                     }
-                }
+                },
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = Emerald)
             ) {
                 Text("Enviar")
             }

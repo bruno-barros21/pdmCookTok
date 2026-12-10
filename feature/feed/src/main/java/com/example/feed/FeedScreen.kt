@@ -1,28 +1,38 @@
 package com.example.feed
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Group
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material.icons.filled.WifiOff
+import androidx.compose.material.icons.outlined.Group
+import androidx.compose.material.icons.outlined.Inventory2
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
+import kotlinx.coroutines.flow.distinctUntilChanged
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
@@ -30,7 +40,8 @@ fun FeedScreen(
     viewModel: FeedViewModel = hiltViewModel(),
     targetRecipeId: String? = null,
     onTargetRecipeConsumed: () -> Unit = {},
-    onNavigateToAuth: () -> Unit = {}
+    onNavigateToAuth: () -> Unit = {},
+    onOpenInventorySearch: () -> Unit = {}
 ) {
     val state by viewModel.uiState.collectAsState()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -42,168 +53,235 @@ fun FeedScreen(
         }
     }
 
-    Scaffold(
-        snackbarHost = { SnackbarHost(snackbarHostState) }
-    ) { paddingValues ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(paddingValues)
-        ) {
-            when {
-                state.isLoading && state.feedItems.isEmpty() -> {
-                    Box(
-                        modifier = Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        CircularProgressIndicator()
-                    }
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xFF0B0E0D))
+    ) {
+        when {
+            state.isLoading && state.feedItems.isEmpty() -> {
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    CircularProgressIndicator(color = Color(0xFF1E8E52))
                 }
+            }
 
-                state.feedItems.isEmpty() -> {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(24.dp),
-                        verticalArrangement = Arrangement.Center,
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Text(
-                            text = if (state.isOfflineFallback) {
-                                "Sem ligação ao servidor e sem receitas em cache local."
-                            } else {
-                                "Nenhum CookTok encontrado para estes filtros."
-                            },
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            textAlign = TextAlign.Center
-                        )
-                        Spacer(modifier = Modifier.height(12.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(onClick = { viewModel.resetFilters() }) {
-                                Text("Limpar Filtros")
+            state.feedItems.isEmpty() -> {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 28.dp),
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(
+                        text = if (state.filterState.activeFiltersCount > 0) {
+                            "Nenhum CookTok encontrado para estes filtros."
+                        } else {
+                            "Ainda não há receitas disponíveis no Feed."
+                        },
+                        color = Color.White,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center
+                    )
+                    Spacer(modifier = Modifier.height(14.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        if (state.filterState.activeFiltersCount > 0) {
+                            Button(
+                                onClick = { viewModel.resetFilters() },
+                                shape = RoundedCornerShape(14.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1E8E52))
+                            ) {
+                                Text("Limpar Filtros", color = Color.White)
                             }
-                            OutlinedButton(onClick = { viewModel.refreshFeedFromBackend() }) {
-                                Icon(Icons.Default.Refresh, contentDescription = null)
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Atualizar")
-                            }
+                        }
+                        OutlinedButton(
+                            onClick = { viewModel.refreshFeedFromBackend(reshuffle = true) },
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.5f))
+                        ) {
+                            Icon(Icons.Rounded.Refresh, contentDescription = null, tint = Color.White)
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Atualizar", color = Color.White)
                         }
                     }
                 }
+            }
 
-                else -> {
-                    val pagerState = rememberPagerState(pageCount = { state.feedItems.size })
+            else -> {
+                val pagerState = rememberPagerState(pageCount = { state.feedItems.size })
 
-                    // Deep-link de notificação: posiciona o pager diretamente na receita recebida
-                    LaunchedEffect(targetRecipeId, state.feedItems) {
-                        if (targetRecipeId != null && state.feedItems.isNotEmpty()) {
-                            val idx = state.feedItems.indexOfFirst { it.recipe.id == targetRecipeId }
-                            if (idx >= 0) {
-                                pagerState.scrollToPage(idx)
-                            }
+                // Deep-link de notificação ou nova receita publicada
+                LaunchedEffect(targetRecipeId, state.feedItems.size) {
+                    if (targetRecipeId != null && state.feedItems.isNotEmpty()) {
+                        val idx = state.feedItems.indexOfFirst { it.recipe.id == targetRecipeId }
+                        if (idx >= 0) {
+                            pagerState.scrollToPage(idx)
                             onTargetRecipeConsumed()
                         }
                     }
-
-                    // Regista visualização real quando o utilizador para numa página do Feed
-                    LaunchedEffect(pagerState.currentPage, state.feedItems) {
-                        val currentItem = state.feedItems.getOrNull(pagerState.currentPage)
-                        if (currentItem != null) {
-                            viewModel.onRecipeViewed(currentItem.recipe.id)
-                        }
-                    }
-
-                    VerticalPager(
-                        state = pagerState,
-                        modifier = Modifier.fillMaxSize()
-                    ) { pageIndex ->
-                        val item = state.feedItems[pageIndex]
-                        CookTokFeedPage(
-                            item = item,
-                            isCurrentPage = pagerState.currentPage == pageIndex,
-                            isFollowingAuthor = item.recipe.authorId in state.followedAuthorIds,
-                            isGuest = state.isGuest,
-                            onToggleFollow = {
-                                viewModel.toggleFollowAuthor(item.recipe.authorId, item.authorUsername)
-                            },
-                            onToggleLike = { viewModel.toggleLike(item.recipe.id) },
-                            onOpenComments = { viewModel.openCommentsSheet(item) },
-                            onOpenRating = { viewModel.openRatingDialog(item) },
-                            onToggleFavorite = { viewModel.toggleFavorite(item.recipe.id) },
-                            onOpenRecipeDetails = { viewModel.openRecipeDetails(item) },
-                            onOpenShare = { viewModel.openShareDialog(item) }
-                        )
-                    }
-                }
-            }
-
-            // Barra Superior Flutuante: Amigos | Estado Sessão / Algoritmo | Filtros
-            Row(
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                FilledTonalIconButton(onClick = { viewModel.setFriendsSheetOpen(true) }) {
-                    Icon(Icons.Default.Group, contentDescription = "Chefs & Amigos")
                 }
 
-                Surface(
-                    onClick = {
-                        if (state.isGuest) onNavigateToAuth()
-                        else viewModel.refreshFeedFromBackend()
-                    },
-                    shape = RoundedCornerShape(20.dp),
-                    color = Color.Black.copy(alpha = 0.52f)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        if (state.isOfflineFallback) {
-                            Icon(
-                                imageVector = Icons.Default.WifiOff,
-                                contentDescription = "Offline",
-                                tint = Color(0xFFFFD54F),
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
+                // Regista visualização APENAS quando a página estabiliza (settledPage),
+                // evitando re-renderizações a meio do gesto de scroll.
+                LaunchedEffect(pagerState) {
+                    snapshotFlow { pagerState.settledPage }
+                        .distinctUntilChanged()
+                        .collect { page ->
+                            val currentItem = state.feedItems.getOrNull(page)
+                            if (currentItem != null) {
+                                viewModel.onRecipeViewed(currentItem.recipe.id)
+                            }
                         }
-                        Text(
-                            text = if (state.isGuest) {
-                                "Top CookToks • Entrar"
-                            } else {
-                                "Para Ti • @${state.currentUsername ?: "chef"}"
-                            },
-                            color = Color.White,
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
                 }
 
-                BadgedBox(
-                    badge = {
-                        if (state.filterState.activeFiltersCount > 0) {
-                            Badge { Text(state.filterState.activeFiltersCount.toString()) }
-                        }
-                    }
-                ) {
-                    FilledTonalIconButton(onClick = { viewModel.setFilterSheetOpen(true) }) {
-                        Icon(Icons.Default.Tune, contentDescription = "Filtros do Feed")
-                    }
+                VerticalPager(
+                    state = pagerState,
+                    key = { index -> state.feedItems[index].recipe.id },
+                    beyondViewportPageCount = 1,
+                    modifier = Modifier.fillMaxSize()
+                ) { pageIndex ->
+                    val item = state.feedItems[pageIndex]
+                    CookTokFeedPage(
+                        item = item,
+                        isCurrentPage = pagerState.settledPage == pageIndex,
+                        isFollowingAuthor = item.recipe.authorId in state.followedAuthorIds,
+                        isGuest = state.isGuest,
+                        onToggleFollow = {
+                            viewModel.toggleFollowAuthor(item.recipe.authorId, item.authorUsername)
+                        },
+                        onToggleLike = { viewModel.toggleLike(item.recipe.id) },
+                        onOpenComments = { viewModel.openCommentsSheet(item) },
+                        onOpenRating = { viewModel.openRatingDialog(item) },
+                        onToggleFavorite = { viewModel.toggleFavorite(item.recipe.id) },
+                        onOpenRecipeDetails = { viewModel.openRecipeDetails(item) },
+                        onOpenShare = { viewModel.openShareDialog(item) }
+                    )
                 }
             }
         }
+
+        // Gradiente subtil no topo para garantir contraste impecável dos ícones estilo TikTok/Figma
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .height(130.dp)
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            Color.Black.copy(alpha = 0.56f),
+                            Color.Transparent
+                        )
+                    )
+                )
+        )
+
+        // Barra Superior Flutuante (Figma Post_Evaluation_Prototype + TikTok)
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .padding(horizontal = 14.dp, vertical = 8.dp)
+        ) {
+            // Topo Esquerdo: Ícone Amigos + rótulo "Amigos"
+            FeedTopOverlayAction(
+                icon = Icons.Outlined.Group,
+                label = "Amigos",
+                onClick = { viewModel.setFriendsSheetOpen(true) },
+                modifier = Modifier.align(Alignment.TopStart)
+            )
+
+            // Topo Centro: Separador/Pílula minimalista estilo TikTok ("Para Ti" / "Entrar")
+            Surface(
+                onClick = {
+                    if (state.isGuest) onNavigateToAuth()
+                    else viewModel.refreshFeedFromBackend(reshuffle = true)
+                },
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 4.dp),
+                shape = RoundedCornerShape(50),
+                color = Color.Black.copy(alpha = 0.34f),
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f))
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (state.isOfflineFallback) {
+                        Icon(
+                            imageVector = Icons.Rounded.WifiOff,
+                            contentDescription = "Offline",
+                            tint = Color(0xFFFFD54F),
+                            modifier = Modifier.size(14.dp)
+                        )
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFF2ECC71))
+                        )
+                    }
+                    Text(
+                        text = if (state.isGuest) {
+                            "Para Ti • Entrar"
+                        } else {
+                            "Para Ti • @${state.currentUsername ?: "chef"}"
+                        },
+                        color = Color.White,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+
+            // Topo Direito: Coluna elegante com "Filtros" e "Inventário" (como no Figma!)
+            Column(
+                modifier = Modifier.align(Alignment.TopEnd),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                FeedTopOverlayAction(
+                    icon = Icons.Rounded.Tune,
+                    label = "Filtros",
+                    badgeCount = state.filterState.activeFiltersCount,
+                    highlighted = state.filterState.activeFiltersCount > 0,
+                    onClick = { viewModel.setFilterSheetOpen(true) }
+                )
+
+                FeedTopOverlayAction(
+                    icon = Icons.Outlined.Inventory2,
+                    label = "Inventário",
+                    onClick = onOpenInventorySearch
+                )
+            }
+        }
+
+        // Snackbar posicionada acima da barra de navegação flutuante
+        SnackbarHost(
+            hostState = snackbarHostState,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(bottom = 86.dp, start = 16.dp, end = 16.dp)
+        )
     }
 
     // --- Modais e Diálogos do Feed ---
     state.selectedRecipeForDetails?.let { item ->
         RecipeDetailsBottomSheet(
             item = item,
+            onOpenRating = {
+                viewModel.closeRecipeDetails()
+                viewModel.openRatingDialog(item)
+            },
             onDismiss = { viewModel.closeRecipeDetails() }
         )
     }
@@ -212,6 +290,7 @@ fun FeedScreen(
         FeedCommentsBottomSheet(
             item = item,
             isGuest = state.isGuest,
+            isLoading = state.isLoadingComments,
             onAddComment = { text -> viewModel.addComment(item.recipe.id, text) },
             onLoginClick = {
                 viewModel.closeCommentsSheet()
@@ -264,6 +343,82 @@ fun FeedScreen(
             friends = state.friends,
             onConfirmShare = { friend -> viewModel.confirmShareWithFriend(item, friend) },
             onDismiss = { viewModel.closeShareDialog() }
+        )
+    }
+}
+
+@Composable
+private fun FeedTopOverlayAction(
+    icon: ImageVector,
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    badgeCount: Int = 0,
+    highlighted: Boolean = false
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    Column(
+        modifier = modifier
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick
+            )
+            .padding(horizontal = 4.dp, vertical = 2.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Box(contentAlignment = Alignment.TopEnd) {
+            Surface(
+                modifier = Modifier.size(40.dp),
+                shape = CircleShape,
+                color = if (highlighted) {
+                    Color(0xFF1E8E52).copy(alpha = 0.92f)
+                } else {
+                    Color.Black.copy(alpha = 0.28f)
+                },
+                border = BorderStroke(
+                    width = 1.dp,
+                    color = if (highlighted) Color.White.copy(alpha = 0.6f) else Color.White.copy(alpha = 0.25f)
+                )
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = label,
+                        tint = Color.White,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+            }
+            androidx.compose.animation.AnimatedVisibility(
+                visible = badgeCount > 0,
+                enter = fadeIn(),
+                exit = fadeOut()
+            ) {
+                Surface(
+                    modifier = Modifier
+                        .offset(x = 4.dp, y = (-3).dp)
+                        .size(18.dp),
+                    shape = CircleShape,
+                    color = Color(0xFFFFB800)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(
+                            text = badgeCount.toString(),
+                            color = Color(0xFF111413),
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+        }
+        Spacer(modifier = Modifier.height(3.dp))
+        Text(
+            text = label,
+            color = Color.White,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.SemiBold
         )
     }
 }

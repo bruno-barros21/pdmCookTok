@@ -9,9 +9,11 @@ import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CheckCircle
@@ -21,6 +23,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -28,6 +31,8 @@ import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.example.data.notifications.CookTokNotificationHelper
+
+private val CreationEmerald = Color(0xFF1E8E52)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -40,6 +45,7 @@ fun CreationScreen(
     val state by viewModel.uiState.collectAsState()
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
+    val scrollState = rememberScrollState()
 
     var pendingPhotoUri by remember { mutableStateOf<Uri?>(null) }
     var pendingVideoUri by remember { mutableStateOf<Uri?>(null) }
@@ -174,9 +180,11 @@ fun CreationScreen(
     }
 
     Scaffold(
+        contentWindowInsets = WindowInsets.statusBars,
         snackbarHost = { SnackbarHost(snackbarHostState) },
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
-            TopAppBar(
+            CenterAlignedTopAppBar(
                 navigationIcon = {
                     IconButton(onClick = onNavigateBack) {
                         Icon(
@@ -185,23 +193,43 @@ fun CreationScreen(
                         )
                     }
                 },
-                title = { Text("Nova Receita", fontWeight = FontWeight.Bold) }
+                title = {
+                    Text(
+                        text = "Nova Receita",
+                        color = CreationEmerald,
+                        fontWeight = FontWeight.Bold
+                    )
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background
+                )
             )
         },
         bottomBar = {
             if (!state.isGuest) {
-                Surface(tonalElevation = 4.dp) {
+                Surface(
+                    tonalElevation = 6.dp,
+                    shadowElevation = 10.dp,
+                    color = MaterialTheme.colorScheme.surface
+                ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .navigationBarsPadding()
+                            .imePadding()
                             .padding(horizontal = 16.dp, vertical = 12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         OutlinedButton(
                             onClick = onNavigateBack,
-                            modifier = Modifier.weight(0.38f)
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.5.dp, CreationEmerald),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = CreationEmerald),
+                            modifier = Modifier
+                                .weight(0.38f)
+                                .height(48.dp)
                         ) {
-                            Text("Back")
+                            Text("Voltar", fontWeight = FontWeight.SemiBold)
                         }
                         Button(
                             onClick = {
@@ -213,19 +241,27 @@ fun CreationScreen(
                                 )
                             },
                             enabled = !state.isPosting,
-                            modifier = Modifier.weight(0.62f)
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = CreationEmerald,
+                                contentColor = Color.White
+                            ),
+                            modifier = Modifier
+                                .weight(0.62f)
+                                .height(48.dp)
                         ) {
                             if (state.isPosting) {
                                 CircularProgressIndicator(
                                     modifier = Modifier.size(18.dp),
-                                    strokeWidth = 2.dp
+                                    strokeWidth = 2.dp,
+                                    color = Color.White
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text("A publicar...")
                             } else {
                                 Icon(Icons.Default.Publish, contentDescription = null)
                                 Spacer(modifier = Modifier.width(8.dp))
-                                Text("Post")
+                                Text("Publicar!", fontWeight = FontWeight.Bold)
                             }
                         }
                     }
@@ -235,166 +271,166 @@ fun CreationScreen(
     ) { paddingValues ->
         if (state.isGuest) {
             GuestCreationGate(
-                onCreateAccountClick = {
-                    onNavigateToAuth()
-                },
+                onCreateAccountClick = onNavigateToAuth,
                 onBackClick = onNavigateBack,
                 modifier = Modifier.padding(paddingValues)
             )
             return@Scaffold
         }
 
-        LazyColumn(
+        // Usa Column + verticalScroll (em vez de LazyColumn) para que TODOS os OutlinedTextFields
+        // mantenham sempre o foco e façam scroll automático acima do teclado sem nunca bloquear a escrita.
+        Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(paddingValues)
-                .padding(horizontal = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-            contentPadding = PaddingValues(vertical = 12.dp)
+                .verticalScroll(scrollState)
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             // 1. Cartão de Captura Multimédia (Foto ou Vídeo Curto)
-            item {
-                MediaCaptureCard(
-                    selectedMedia = state.selectedMedia,
-                    onSelectMediaClick = { viewModel.openMediaPickerSheet() },
-                    onRemoveMediaClick = { viewModel.removeSelectedMedia() }
-                )
-            }
+            MediaCaptureCard(
+                selectedMedia = state.selectedMedia,
+                onSelectMediaClick = { viewModel.openMediaPickerSheet() },
+                onRemoveMediaClick = { viewModel.removeSelectedMedia() }
+            )
 
             // 2. Fallback caso a permissão de Câmara seja recusada
             if (state.cameraPermissionState == CameraPermissionState.DENIED_WITH_FALLBACK) {
-                item {
-                    CameraPermissionDeniedFallbackCard(
-                        onUseGalleryFallbackClick = {
-                            pickPhotoLauncher.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
-                            )
-                        },
-                        onOpenAppSettingsClick = {
-                            val settingsIntent = Intent(
-                                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                                Uri.fromParts("package", context.packageName, null)
-                            )
-                            context.startActivity(settingsIntent)
-                        }
-                    )
-                }
+                CameraPermissionDeniedFallbackCard(
+                    onUseGalleryFallbackClick = {
+                        pickPhotoLauncher.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+                        )
+                    },
+                    onOpenAppSettingsClick = {
+                        val settingsIntent = Intent(
+                            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            Uri.fromParts("package", context.packageName, null)
+                        )
+                        context.startActivity(settingsIntent)
+                    }
+                )
             }
 
             // 3. Erros de validação
             if (state.validationErrors.isNotEmpty()) {
-                item {
-                    Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp),
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.errorContainer
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.errorContainer
+                    )
+                ) {
+                    Column(modifier = Modifier.padding(14.dp)) {
+                        Text(
+                            text = "Corrige os seguintes campos:",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onErrorContainer
                         )
-                    ) {
-                        Column(modifier = Modifier.padding(14.dp)) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        state.validationErrors.forEach { err ->
                             Text(
-                                text = "Corrige os seguintes campos:",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
+                                text = "• $err",
+                                style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onErrorContainer
                             )
-                            Spacer(modifier = Modifier.height(6.dp))
-                            state.validationErrors.forEach { err ->
-                                Text(
-                                    text = "• $err",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onErrorContainer
-                                )
-                            }
                         }
                     }
                 }
             }
 
-            // 4. Formulário Completo de Detalhes da Receita
-            item {
-                RecipeDetailsFormSection(
-                    state = state,
-                    onTitleChange = { viewModel.onTitleChange(it) },
-                    onDescriptionChange = { viewModel.onDescriptionChange(it) },
-                    onCuriositiesChange = { viewModel.onCuriositiesChange(it) },
-                    onCategorySelected = { viewModel.onCategorySelected(it) },
-                    onPrepTimeChange = { viewModel.onPrepTimeChange(it) },
-                    onServingsChange = { viewModel.onServingsChange(it) },
-                    onDifficultySelected = { viewModel.onDifficultySelected(it) },
-                    onAddIngredient = { viewModel.addIngredientRow() },
-                    onUpdateIngredient = { id, name, qty -> viewModel.updateIngredient(id, name, qty) },
-                    onRemoveIngredient = { viewModel.removeIngredientRow(it) },
-                    onAddStep = { viewModel.addPreparationStep() },
-                    onUpdateStep = { id, text -> viewModel.updatePreparationStep(id, text) },
-                    onRemoveStep = { viewModel.removePreparationStep(it) }
-                )
+            // 4. Cartão Elevado de Detalhes da Receita (como no Figma "Completa os detalhes da receita")
+            ElevatedCard(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.elevatedCardColors(
+                    containerColor = MaterialTheme.colorScheme.surface
+                ),
+                elevation = CardDefaults.elevatedCardElevation(defaultElevation = 3.dp)
+            ) {
+                Box(modifier = Modifier.padding(16.dp)) {
+                    RecipeDetailsFormSection(
+                        state = state,
+                        onTitleChange = { viewModel.onTitleChange(it) },
+                        onDescriptionChange = { viewModel.onDescriptionChange(it) },
+                        onCuriositiesChange = { viewModel.onCuriositiesChange(it) },
+                        onCategorySelected = { viewModel.onCategorySelected(it) },
+                        onPrepTimeChange = { viewModel.onPrepTimeChange(it) },
+                        onServingsChange = { viewModel.onServingsChange(it) },
+                        onDifficultySelected = { viewModel.onDifficultySelected(it) },
+                        onAddIngredient = { viewModel.addIngredientRow() },
+                        onUpdateIngredient = { id, name, qty -> viewModel.updateIngredient(id, name, qty) },
+                        onRemoveIngredient = { viewModel.removeIngredientRow(it) },
+                        onAddStep = { viewModel.addPreparationStep() },
+                        onUpdateStep = { id, text -> viewModel.updatePreparationStep(id, text) },
+                        onRemoveStep = { viewModel.removePreparationStep(it) }
+                    )
+                }
             }
 
             // 4b. Localização da Receita via GPS (com fallback manual)
-            item {
-                RecipeLocationTagCard(
-                    locationTag = state.locationTag,
-                    onLocationTagChange = { viewModel.onLocationTagChange(it) },
-                    onGpsLocationResolved = { label, lat, lng ->
-                        viewModel.onGpsLocationResolved(label, lat, lng)
-                    }
-                )
-            }
+            RecipeLocationTagCard(
+                locationTag = state.locationTag,
+                onLocationTagChange = { viewModel.onLocationTagChange(it) },
+                onGpsLocationResolved = { label, lat, lng ->
+                    viewModel.onGpsLocationResolved(label, lat, lng)
+                }
+            )
 
             // 5. Receitas publicadas nesta sessão + Partilha Externa (FileProvider + ACTION_SEND)
             if (state.publishedRecipesSession.isNotEmpty()) {
-                item {
-                    Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp),
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.5f)
-                        )
-                    ) {
-                        Column(modifier = Modifier.padding(14.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    imageVector = Icons.Default.CheckCircle,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                    )
+                ) {
+                    Column(modifier = Modifier.padding(14.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Default.CheckCircle,
+                                contentDescription = null,
+                                tint = CreationEmerald
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Adicionadas a \"Receitas Criadas\" (${state.publishedRecipesSession.size})",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(6.dp))
+                        state.publishedRecipesSession.forEach { published ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
                                 Text(
-                                    text = "Adicionadas a \"Receitas Criadas\" (${state.publishedRecipesSession.size})",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold
+                                    text = "• ${published.title} (${published.prepTimeMinutes} min • ${published.difficulty.label})",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier.weight(1f)
                                 )
-                            }
-                            Spacer(modifier = Modifier.height(6.dp))
-                            state.publishedRecipesSession.forEach { published ->
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Text(
-                                        text = "• ${published.title} (${published.prepTimeMinutes} min • ${published.difficulty.label})",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    IconButton(
-                                        onClick = {
-                                            ExternalShareHelper.shareRecipeExternally(
-                                                context = context,
-                                                title = published.title,
-                                                description = published.description,
-                                                locationTag = published.locationTag,
-                                                mediaUriString = published.media.uriString,
-                                                mediaType = published.media.type
-                                            )
-                                        }
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.Share,
-                                            contentDescription = "Partilhar Receita Externamente"
+                                IconButton(
+                                    onClick = {
+                                        ExternalShareHelper.shareRecipeExternally(
+                                            context = context,
+                                            title = published.title,
+                                            description = published.description,
+                                            locationTag = published.locationTag,
+                                            mediaUriString = published.media.uriString,
+                                            mediaType = published.media.type
                                         )
                                     }
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Share,
+                                        contentDescription = "Partilhar Receita Externamente",
+                                        tint = CreationEmerald
+                                    )
                                 }
                             }
                         }
@@ -402,7 +438,7 @@ fun CreationScreen(
                 }
             }
 
-            item { Spacer(modifier = Modifier.height(16.dp)) }
+            Spacer(modifier = Modifier.height(20.dp))
         }
     }
 

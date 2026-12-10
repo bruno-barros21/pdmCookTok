@@ -6,6 +6,7 @@ import android.content.ContextWrapper
 import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -22,11 +23,13 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -34,10 +37,13 @@ import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.Locale
+
+private val FormEmerald = Color(0xFF1E8E52)
 
 /**
- * Helper de FileProvider (Semana 1/OS):
- * Cria um ficheiro temporário na cache privada do contentor da app e devolve um content:// URI seguro.
+ * Helper de FileProvider:
+ * Cria um ficheiro temporário na cache privada da app e devolve um content:// URI seguro.
  */
 object CreationMediaFileHelper {
     fun createTempMediaUri(context: Context, mediaType: MediaType): Uri {
@@ -58,7 +64,6 @@ tailrec fun Context.findActivity(): Activity? = when (this) {
 
 /**
  * Ecrã de bloqueio para Visitantes (sem conta).
- * Cumpre: "Utilizadores sem conta não poderão publicar receitas sem criar conta."
  */
 @Composable
 fun GuestCreationGate(
@@ -83,7 +88,7 @@ fun GuestCreationGate(
                     imageVector = Icons.Default.Lock,
                     contentDescription = null,
                     modifier = Modifier.size(38.dp),
-                    tint = MaterialTheme.colorScheme.onPrimaryContainer
+                    tint = FormEmerald
                 )
             }
         }
@@ -102,13 +107,28 @@ fun GuestCreationGate(
             textAlign = TextAlign.Center
         )
         Spacer(modifier = Modifier.height(24.dp))
-        Button(onClick = onCreateAccountClick, modifier = Modifier.fillMaxWidth()) {
+        Button(
+            onClick = onCreateAccountClick,
+            shape = RoundedCornerShape(14.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = FormEmerald),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp)
+        ) {
             Icon(Icons.Default.PersonAdd, contentDescription = null)
             Spacer(modifier = Modifier.width(8.dp))
-            Text("Criar Conta / Iniciar Sessão")
+            Text("Criar Conta / Iniciar Sessão", fontWeight = FontWeight.Bold)
         }
-        Spacer(modifier = Modifier.height(8.dp))
-        OutlinedButton(onClick = onBackClick, modifier = Modifier.fillMaxWidth()) {
+        Spacer(modifier = Modifier.height(10.dp))
+        OutlinedButton(
+            onClick = onBackClick,
+            shape = RoundedCornerShape(14.dp),
+            border = BorderStroke(1.5.dp, FormEmerald),
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = FormEmerald),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp)
+        ) {
             Text("Voltar Atrás")
         }
     }
@@ -116,7 +136,6 @@ fun GuestCreationGate(
 
 /**
  * Cartão de seleção e pré-visualização de Foto ou Vídeo Curto.
- * Carrega a miniatura em Dispatchers.IO para nunca bloquear a Main Thread.
  */
 @Composable
 fun MediaCaptureCard(
@@ -156,25 +175,25 @@ fun MediaCaptureCard(
                             val totalSeconds = (durationMs / 1000).toInt()
                             val mins = totalSeconds / 60
                             val secs = totalSeconds % 60
-                            videoDurationLabel = String.format("%d:%02d", mins, secs)
+                            videoDurationLabel = String.format(Locale.US, "%d:%02d", mins, secs)
                         }
                     } finally {
                         retriever.release()
                     }
                 }
             } catch (_: Exception) {
-                // Tratamento defensivo caso a concessão do URI expire ou o emulador não gere miniatura
                 previewBitmap = null
             }
         }
     }
 
-    Card(
+    ElevatedCard(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-        )
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.elevatedCardColors(
+            containerColor = MaterialTheme.colorScheme.surface
+        ),
+        elevation = CardDefaults.elevatedCardElevation(defaultElevation = 3.dp)
     ) {
         if (selectedMedia == null) {
             Column(
@@ -194,19 +213,20 @@ fun MediaCaptureCard(
                             imageVector = Icons.Default.AddAPhoto,
                             contentDescription = null,
                             modifier = Modifier.size(30.dp),
-                            tint = MaterialTheme.colorScheme.onPrimaryContainer
+                            tint = FormEmerald
                         )
                     }
                 }
                 Spacer(modifier = Modifier.height(12.dp))
                 Text(
-                    text = "Selecionar Foto ou Vídeo Curto",
+                    text = "Seleciona uma foto ou vídeo curto",
                     style = MaterialTheme.typography.titleMedium,
+                    color = FormEmerald,
                     fontWeight = FontWeight.Bold
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = "Toca para escolher entre a Galeria do telemóvel ou abrir a Câmara em direto.",
+                    text = "Toca para escolher da Galeria ou abrir a Câmara em direto.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center
@@ -218,7 +238,7 @@ fun MediaCaptureCard(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(210.dp)
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(RoundedCornerShape(14.dp))
                         .background(MaterialTheme.colorScheme.surfaceVariant),
                     contentAlignment = Alignment.Center
                 ) {
@@ -240,7 +260,7 @@ fun MediaCaptureCard(
                                 },
                                 contentDescription = null,
                                 modifier = Modifier.size(48.dp),
-                                tint = MaterialTheme.colorScheme.primary
+                                tint = FormEmerald
                             )
                             Spacer(modifier = Modifier.height(6.dp))
                             Text(
@@ -257,7 +277,7 @@ fun MediaCaptureCard(
                                 .align(Alignment.BottomStart)
                                 .padding(10.dp),
                             shape = RoundedCornerShape(8.dp),
-                            color = MaterialTheme.colorScheme.scrim.copy(alpha = 0.72f)
+                            color = Color.Black.copy(alpha = 0.68f)
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
@@ -266,25 +286,32 @@ fun MediaCaptureCard(
                                 Icon(
                                     imageVector = Icons.Default.PlayArrow,
                                     contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.surface,
+                                    tint = Color.White,
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Text(
                                     text = videoDurationLabel ?: "Vídeo Curto",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.surface
+                                    color = Color.White
                                 )
                             }
                         }
                     }
 
-                    AssistChip(
-                        onClick = {},
+                    Surface(
                         modifier = Modifier
                             .align(Alignment.TopStart)
-                            .padding(8.dp),
-                        label = { Text("${selectedMedia.type.label} • ${selectedMedia.source.label}") }
-                    )
+                            .padding(10.dp),
+                        shape = RoundedCornerShape(50),
+                        color = Color.Black.copy(alpha = 0.58f)
+                    ) {
+                        Text(
+                            text = "${selectedMedia.type.label} • ${selectedMedia.source.label}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        )
+                    }
                 }
 
                 Spacer(modifier = Modifier.height(10.dp))
@@ -295,6 +322,9 @@ fun MediaCaptureCard(
                 ) {
                     OutlinedButton(
                         onClick = onSelectMediaClick,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.2.dp, FormEmerald),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = FormEmerald),
                         modifier = Modifier.weight(1f)
                     ) {
                         Icon(Icons.Default.SwapHoriz, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -303,6 +333,7 @@ fun MediaCaptureCard(
                     }
                     OutlinedButton(
                         onClick = onRemoveMediaClick,
+                        shape = RoundedCornerShape(12.dp),
                         colors = ButtonDefaults.outlinedButtonColors(
                             contentColor = MaterialTheme.colorScheme.error
                         )
@@ -316,8 +347,7 @@ fun MediaCaptureCard(
 }
 
 /**
- * UI de Fallback obrigatório (Semana 8 - "100% of denials you must handle"):
- * Surge quando o utilizador recusa a permissão de Câmara, oferecendo um caminho funcional imediato.
+ * UI de Fallback quando o utilizador recusa a permissão de Câmara.
  */
 @Composable
 fun CameraPermissionDeniedFallbackCard(
@@ -327,7 +357,7 @@ fun CameraPermissionDeniedFallbackCard(
 ) {
     Card(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f)
         )
@@ -349,7 +379,7 @@ fun CameraPermissionDeniedFallbackCard(
             }
             Spacer(modifier = Modifier.height(6.dp))
             Text(
-                text = "Sem permissão de câmara não é possível gravar em direto, mas podes escolher qualquer foto ou vídeo curto da tua Galeria sem permissões adicionais, ou ativar a câmara nas Definições.",
+                text = "Sem permissão de câmara não é possível gravar em direto, mas podes escolher qualquer foto ou vídeo curto da tua Galeria, ou ativar nas Definições.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onErrorContainer
             )
@@ -357,11 +387,16 @@ fun CameraPermissionDeniedFallbackCard(
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(
                     onClick = onUseGalleryFallbackClick,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = FormEmerald),
                     modifier = Modifier.weight(1f)
                 ) {
                     Text("Escolher da Galeria")
                 }
-                OutlinedButton(onClick = onOpenAppSettingsClick) {
+                OutlinedButton(
+                    onClick = onOpenAppSettingsClick,
+                    shape = RoundedCornerShape(12.dp)
+                ) {
                     Text("Definições")
                 }
             }
@@ -370,7 +405,7 @@ fun CameraPermissionDeniedFallbackCard(
 }
 
 /**
- * BottomSheet que dá a escolher entre Galeria e Câmara, tanto para Fotografias como para Vídeos Curtos.
+ * BottomSheet que dá a escolher entre Galeria e Câmara.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -381,10 +416,15 @@ fun MediaSourcePickerBottomSheet(
     onRecordVideoWithCamera: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        containerColor = MaterialTheme.colorScheme.surface
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .navigationBarsPadding()
                 .padding(horizontal = 20.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
@@ -397,7 +437,7 @@ fun MediaSourcePickerBottomSheet(
             Text(
                 text = "Fotografia",
                 style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.primary,
+                color = FormEmerald,
                 fontWeight = FontWeight.SemiBold
             )
             MediaOptionRow(
@@ -418,7 +458,7 @@ fun MediaSourcePickerBottomSheet(
             Text(
                 text = "Vídeo Curto (CookTok)",
                 style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.primary,
+                color = FormEmerald,
                 fontWeight = FontWeight.SemiBold
             )
             MediaOptionRow(
@@ -434,7 +474,7 @@ fun MediaSourcePickerBottomSheet(
                 onClick = onRecordVideoWithCamera
             )
 
-            Spacer(modifier = Modifier.height(20.dp))
+            Spacer(modifier = Modifier.height(16.dp))
         }
     }
 }
@@ -449,9 +489,10 @@ private fun MediaOptionRow(
     Surface(
         modifier = Modifier
             .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
             .clickable(onClick = onClick),
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant
     ) {
         Row(
             modifier = Modifier.padding(14.dp),
@@ -460,7 +501,7 @@ private fun MediaOptionRow(
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
+                tint = FormEmerald,
                 modifier = Modifier.size(26.dp)
             )
             Spacer(modifier = Modifier.width(14.dp))
@@ -478,7 +519,7 @@ private fun MediaOptionRow(
 }
 
 /**
- * Passo 02 do fluxo de permissões da Semana 8: Diálogo de Rationale claro e em contexto.
+ * Diálogo de Rationale claro e em contexto para permissão de Câmara.
  */
 @Composable
 fun CameraPermissionRationaleDialog(
@@ -489,8 +530,9 @@ fun CameraPermissionRationaleDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        icon = { Icon(Icons.Default.PhotoCamera, contentDescription = null) },
-        title = { Text("Permissão de Câmara Necessária") },
+        shape = RoundedCornerShape(22.dp),
+        icon = { Icon(Icons.Default.PhotoCamera, contentDescription = null, tint = FormEmerald) },
+        title = { Text("Permissão de Câmara Necessária", fontWeight = FontWeight.Bold) },
         text = {
             Text(
                 text = "O CookTok precisa de acesso à câmara apenas neste momento para ${
@@ -499,7 +541,11 @@ fun CameraPermissionRationaleDialog(
             )
         },
         confirmButton = {
-            Button(onClick = onConfirmRequest) {
+            Button(
+                onClick = onConfirmRequest,
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = FormEmerald)
+            ) {
                 Text("Permitir Câmara")
             }
         },
@@ -512,7 +558,7 @@ fun CameraPermissionRationaleDialog(
 }
 
 /**
- * Formulário completo de detalhes da receita (Stateless / State Hoisting).
+ * Formulário completo de detalhes da receita com key(id) estável para escrita sem perda de foco.
  */
 @Composable
 fun RecipeDetailsFormSection(
@@ -531,10 +577,13 @@ fun RecipeDetailsFormSection(
     onUpdateStep: (String, String) -> Unit,
     onRemoveStep: (String) -> Unit
 ) {
+    val fieldShape = RoundedCornerShape(12.dp)
+
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(
-            text = "Detalhes da Receita",
+            text = "Completa os detalhes da receita",
             style = MaterialTheme.typography.titleMedium,
+            color = FormEmerald,
             fontWeight = FontWeight.Bold
         )
 
@@ -543,7 +592,9 @@ fun RecipeDetailsFormSection(
             onValueChange = onTitleChange,
             label = { Text("Título da Receita *") },
             placeholder = { Text("Ex: Lasanha de Frango Cremosa") },
+            shape = fieldShape,
             singleLine = true,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
             modifier = Modifier.fillMaxWidth()
         )
 
@@ -552,6 +603,7 @@ fun RecipeDetailsFormSection(
             onValueChange = onDescriptionChange,
             label = { Text("Descrição") },
             placeholder = { Text("Breve apresentação do prato...") },
+            shape = fieldShape,
             minLines = 2,
             maxLines = 4,
             modifier = Modifier.fillMaxWidth()
@@ -562,12 +614,13 @@ fun RecipeDetailsFormSection(
             onValueChange = onCuriositiesChange,
             label = { Text("Curiosidades / Dicas do Chef") },
             placeholder = { Text("Ex: Origem do prato ou segredo de confeção...") },
+            shape = fieldShape,
             minLines = 2,
             maxLines = 4,
             modifier = Modifier.fillMaxWidth()
         )
 
-        // Categoria / Tipo de Conteúdo
+        // Categoria
         Column {
             Text(
                 text = "Categoria",
@@ -577,10 +630,22 @@ fun RecipeDetailsFormSection(
             Spacer(modifier = Modifier.height(6.dp))
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(defaultCreationCategories) { cat ->
+                    val selected = state.category == cat
                     FilterChip(
-                        selected = state.category == cat,
+                        selected = selected,
                         onClick = { onCategorySelected(cat) },
-                        label = { Text(cat) }
+                        shape = RoundedCornerShape(50),
+                        label = { Text(cat) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = FormEmerald,
+                            selectedLabelColor = Color.White
+                        ),
+                        border = FilterChipDefaults.filterChipBorder(
+                            enabled = true,
+                            selected = selected,
+                            borderColor = FormEmerald.copy(alpha = 0.6f),
+                            selectedBorderColor = FormEmerald
+                        )
                     )
                 }
             }
@@ -595,18 +660,26 @@ fun RecipeDetailsFormSection(
                 value = state.prepTimeMinutesInput,
                 onValueChange = onPrepTimeChange,
                 label = { Text("Tempo (min) *") },
+                shape = fieldShape,
                 singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                leadingIcon = { Icon(Icons.Default.Schedule, contentDescription = null) },
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Number,
+                    imeAction = ImeAction.Next
+                ),
+                leadingIcon = { Icon(Icons.Default.Schedule, contentDescription = null, tint = FormEmerald) },
                 modifier = Modifier.weight(1f)
             )
             OutlinedTextField(
                 value = state.servingsInput,
                 onValueChange = onServingsChange,
                 label = { Text("Porções *") },
+                shape = fieldShape,
                 singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                leadingIcon = { Icon(Icons.Default.People, contentDescription = null) },
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Number,
+                    imeAction = ImeAction.Next
+                ),
+                leadingIcon = { Icon(Icons.Default.People, contentDescription = null, tint = FormEmerald) },
                 modifier = Modifier.weight(1f)
             )
         }
@@ -624,12 +697,25 @@ fun RecipeDetailsFormSection(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 RecipeDifficultyOption.entries.forEach { diff ->
-                    FilterChip(
-                        selected = state.difficulty == diff,
+                    val selected = state.difficulty == diff
+                    Surface(
                         onClick = { onDifficultySelected(diff) },
-                        label = { Text(diff.label) },
-                        modifier = Modifier.weight(1f)
-                    )
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(38.dp),
+                        shape = RoundedCornerShape(50),
+                        color = if (selected) FormEmerald else MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.3.dp, FormEmerald)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                text = diff.label,
+                                color = if (selected) Color.White else FormEmerald,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -648,40 +734,46 @@ fun RecipeDetailsFormSection(
                 fontWeight = FontWeight.Bold
             )
             TextButton(onClick = onAddIngredient) {
-                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp), tint = FormEmerald)
                 Spacer(modifier = Modifier.width(4.dp))
-                Text("Adicionar")
+                Text("Adicionar", color = FormEmerald, fontWeight = FontWeight.SemiBold)
             }
         }
 
         state.ingredients.forEachIndexed { index, item ->
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                OutlinedTextField(
-                    value = item.name,
-                    onValueChange = { onUpdateIngredient(item.id, it, null) },
-                    label = { Text("Ingrediente ${index + 1}") },
-                    singleLine = true,
-                    modifier = Modifier.weight(1.4f)
-                )
-                OutlinedTextField(
-                    value = item.quantity,
-                    onValueChange = { onUpdateIngredient(item.id, null, it) },
-                    label = { Text("Qtd.") },
-                    placeholder = { Text("200g") },
-                    singleLine = true,
-                    modifier = Modifier.weight(0.9f)
-                )
-                if (state.ingredients.size > 1) {
-                    IconButton(onClick = { onRemoveIngredient(item.id) }) {
-                        Icon(
-                            imageVector = Icons.Default.RemoveCircleOutline,
-                            contentDescription = "Remover ingrediente",
-                            tint = MaterialTheme.colorScheme.error
-                        )
+            key(item.id) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = item.name,
+                        onValueChange = { onUpdateIngredient(item.id, it, null) },
+                        label = { Text("Ingrediente ${index + 1}") },
+                        shape = fieldShape,
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                        modifier = Modifier.weight(1.4f)
+                    )
+                    OutlinedTextField(
+                        value = item.quantity,
+                        onValueChange = { onUpdateIngredient(item.id, null, it) },
+                        label = { Text("Qtd.") },
+                        placeholder = { Text("200g") },
+                        shape = fieldShape,
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                        modifier = Modifier.weight(0.9f)
+                    )
+                    if (state.ingredients.size > 1) {
+                        IconButton(onClick = { onRemoveIngredient(item.id) }) {
+                            Icon(
+                                imageVector = Icons.Default.RemoveCircleOutline,
+                                contentDescription = "Remover ingrediente",
+                                tint = MaterialTheme.colorScheme.error
+                            )
+                        }
                     }
                 }
             }
@@ -701,35 +793,38 @@ fun RecipeDetailsFormSection(
                 fontWeight = FontWeight.Bold
             )
             TextButton(onClick = onAddStep) {
-                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp), tint = FormEmerald)
                 Spacer(modifier = Modifier.width(4.dp))
-                Text("Adicionar Passo")
+                Text("Adicionar Passo", color = FormEmerald, fontWeight = FontWeight.SemiBold)
             }
         }
 
         state.preparationSteps.forEachIndexed { index, step ->
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.Top
-            ) {
-                OutlinedTextField(
-                    value = step.instruction,
-                    onValueChange = { onUpdateStep(step.id, it) },
-                    label = { Text("Passo ${index + 1}") },
-                    minLines = 2,
-                    modifier = Modifier.weight(1f)
-                )
-                if (state.preparationSteps.size > 1) {
-                    IconButton(
-                        onClick = { onRemoveStep(step.id) },
-                        modifier = Modifier.padding(top = 6.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.RemoveCircleOutline,
-                            contentDescription = "Remover passo",
-                            tint = MaterialTheme.colorScheme.error
-                        )
+            key(step.id) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.Top
+                ) {
+                    OutlinedTextField(
+                        value = step.instruction,
+                        onValueChange = { onUpdateStep(step.id, it) },
+                        label = { Text("Passo ${index + 1}") },
+                        shape = fieldShape,
+                        minLines = 2,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (state.preparationSteps.size > 1) {
+                        IconButton(
+                            onClick = { onRemoveStep(step.id) },
+                            modifier = Modifier.padding(top = 6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.RemoveCircleOutline,
+                                contentDescription = "Remover passo",
+                                tint = MaterialTheme.colorScheme.error
+                            )
+                        }
                     }
                 }
             }

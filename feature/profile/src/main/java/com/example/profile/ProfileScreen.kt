@@ -1,5 +1,6 @@
 package com.example.profile
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -19,15 +20,20 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+
+private val ProfileEmerald = Color(0xFF1E8E52)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ProfileScreen(
     viewModel: ProfileViewModel = hiltViewModel(),
-    onNavigateToAuth: () -> Unit = {}
+    onNavigateToAuth: () -> Unit = {},
+    onOpenRecipeInFeed: (String) -> Unit = {}
 ) {
     val state by viewModel.uiState.collectAsState()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -43,10 +49,28 @@ fun ProfileScreen(
     }
 
     Scaffold(
-        snackbarHost = { SnackbarHost(snackbarHostState) },
+        contentWindowInsets = WindowInsets.statusBars,
+        containerColor = MaterialTheme.colorScheme.background,
+        snackbarHost = {
+            SnackbarHost(
+                hostState = snackbarHostState,
+                modifier = Modifier
+                    .navigationBarsPadding()
+                    .padding(bottom = 84.dp)
+            )
+        },
         topBar = {
             TopAppBar(
-                title = { Text("Perfil", fontWeight = FontWeight.Bold) },
+                title = {
+                    Text(
+                        text = "Perfil",
+                        fontWeight = FontWeight.Bold,
+                        color = ProfileEmerald
+                    )
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background
+                ),
                 actions = {
                     if (!state.isGuest) {
                         IconButton(onClick = { viewModel.refreshProfileBundle() }) {
@@ -64,7 +88,9 @@ fun ProfileScreen(
             GuestProfileGate(
                 onCreateAccountClick = onNavigateToAuth,
                 onLoginClick = onNavigateToAuth,
-                modifier = Modifier.padding(paddingValues)
+                modifier = Modifier
+                    .padding(paddingValues)
+                    .padding(bottom = 96.dp)
             )
             return@Scaffold
         }
@@ -75,9 +101,9 @@ fun ProfileScreen(
                 .padding(paddingValues)
                 .padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
-            contentPadding = PaddingValues(vertical = 12.dp)
+            contentPadding = PaddingValues(top = 6.dp, bottom = 108.dp)
         ) {
-            // 1. Cabeçalho do Perfil
+            // 1. Cabeçalho Verde Esmeralda + Cartão "Sobre mim" (como no Figma!)
             item {
                 ProfileHeaderCard(
                     user = state.user,
@@ -87,34 +113,37 @@ fun ProfileScreen(
                 )
             }
 
-            // 2. Separadores Principais: Receitas | Favoritos | Amigos | Mensagens
+            // 2. Separadores Principais: Receitas | Favoritos | Amigos | Inbox
             item {
-                PrimaryTabRow(selectedTabIndex = state.selectedTab) {
+                PrimaryTabRow(
+                    selectedTabIndex = state.selectedTab,
+                    containerColor = MaterialTheme.colorScheme.background
+                ) {
                     Tab(
                         selected = state.selectedTab == 0,
                         onClick = { viewModel.selectTab(0) },
-                        text = { Text("Receitas") }
+                        text = { Text("Receitas", fontWeight = if (state.selectedTab == 0) FontWeight.Bold else FontWeight.Normal) }
                     )
                     Tab(
                         selected = state.selectedTab == 1,
                         onClick = { viewModel.selectTab(1) },
-                        text = { Text("Favoritos") }
+                        text = { Text("Favoritos", fontWeight = if (state.selectedTab == 1) FontWeight.Bold else FontWeight.Normal) }
                     )
                     Tab(
                         selected = state.selectedTab == 2,
                         onClick = { viewModel.selectTab(2) },
-                        text = { Text("Amigos") }
+                        text = { Text("Amigos", fontWeight = if (state.selectedTab == 2) FontWeight.Bold else FontWeight.Normal) }
                     )
                     Tab(
                         selected = state.selectedTab == 3,
                         onClick = { viewModel.selectTab(3) },
-                        text = { Text("Inbox") }
+                        text = { Text("Inbox", fontWeight = if (state.selectedTab == 3) FontWeight.Bold else FontWeight.Normal) }
                     )
                 }
             }
 
             if (state.isLoading) {
-                item { LinearProgressIndicator(modifier = Modifier.fillMaxWidth()) }
+                item { LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = ProfileEmerald) }
             }
 
             // 3. Conteúdo dinâmico do separador selecionado
@@ -126,7 +155,7 @@ fun ProfileScreen(
 
                     item {
                         Text(
-                            text = "Histórico de Receitas Publicadas (${state.createdRecipes.size})",
+                            text = "Receitas Criadas (${state.createdRecipes.size})",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold
                         )
@@ -135,7 +164,7 @@ fun ProfileScreen(
                     if (state.createdRecipes.isEmpty()) {
                         item {
                             EmptySectionPlaceholder(
-                                text = "Ainda não publicaste nenhuma receita. Usa o botão 'Criar' para publicar a primeira!"
+                                text = "Ainda não publicaste nenhuma receita. Usa o botão '+' na barra inferior para publicar a primeira!"
                             )
                         }
                     } else {
@@ -143,6 +172,7 @@ fun ProfileScreen(
                             RecipeProfileCard(
                                 recipe = recipe,
                                 showAddToCustomListButton = false,
+                                onCardClick = { onOpenRecipeInFeed(recipe.id) },
                                 onShareClick = { viewModel.startSharingRecipe(recipe) }
                             )
                         }
@@ -158,15 +188,20 @@ fun ProfileScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = "As Minhas Listas de Favoritos",
+                                    text = "Listas de Favoritos",
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.Bold
                                 )
-                                FilledTonalButton(onClick = { showCreateListDialog = true }) {
+                                Button(
+                                    onClick = { showCreateListDialog = true },
+                                    shape = RoundedCornerShape(50),
+                                    colors = ButtonDefaults.buttonColors(containerColor = ProfileEmerald),
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
+                                ) {
                                     Icon(
                                         imageVector = Icons.Default.Add,
                                         contentDescription = null,
-                                        modifier = Modifier.size(18.dp)
+                                        modifier = Modifier.size(16.dp)
                                     )
                                     Spacer(modifier = Modifier.width(4.dp))
                                     Text("Nova Lista")
@@ -180,14 +215,25 @@ fun ProfileScreen(
                                     FilterChip(
                                         selected = state.selectedFavoriteListId == null,
                                         onClick = { viewModel.selectFavoriteList(null) },
-                                        label = { Text("Todas (${state.allFavoriteRecipes.size})") }
+                                        shape = RoundedCornerShape(50),
+                                        label = { Text("Todas (${state.allFavoriteRecipes.size})") },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = ProfileEmerald,
+                                            selectedLabelColor = Color.White
+                                        )
                                     )
                                 }
                                 items(state.customFavoriteLists, key = { it.id }) { favList ->
                                     FilterChip(
                                         selected = state.selectedFavoriteListId == favList.id,
                                         onClick = { viewModel.selectFavoriteList(favList.id) },
+                                        shape = RoundedCornerShape(50),
                                         label = { Text("${favList.name} (${favList.recipeIds.size})") },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = ProfileEmerald,
+                                            selectedLabelColor = Color.White,
+                                            selectedTrailingIconColor = Color.White
+                                        ),
                                         trailingIcon = {
                                             Icon(
                                                 imageVector = Icons.Default.Close,
@@ -219,7 +265,7 @@ fun ProfileScreen(
                                 text = if (activeList == null) {
                                     "Ainda não tens receitas nos favoritos."
                                 } else {
-                                    "A lista \"${activeList.name}\" está vazia. Clica no marcador numa receita favorita para a adicionar aqui."
+                                    "A lista \"${activeList.name}\" está vazia. Toca no marcador numa receita favorita para a adicionar aqui."
                                 }
                             )
                         }
@@ -228,6 +274,7 @@ fun ProfileScreen(
                             RecipeProfileCard(
                                 recipe = recipe,
                                 showAddToCustomListButton = true,
+                                onCardClick = { onOpenRecipeInFeed(recipe.id) },
                                 onAddToCustomListClick = { viewModel.openListAssignmentDialog(recipe) },
                                 onShareClick = { viewModel.startSharingRecipe(recipe) }
                             )
@@ -238,7 +285,7 @@ fun ProfileScreen(
                 2 -> {
                     item {
                         Text(
-                            text = "Chefs Seguidos / Amigos (${state.friends.size})",
+                            text = "Amigos (${state.friends.size})",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold
                         )
@@ -252,24 +299,31 @@ fun ProfileScreen(
                         }
                     } else {
                         items(state.friends, key = { it.id }) { friend ->
-                            Card(
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(12.dp)
+                            // Cartão pílula verde esmeralda igual ao Figma "Perfil -> Amigos"!
+                            Surface(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .clickable { viewModel.openFriendProfile(friend) },
+                                shape = RoundedCornerShape(16.dp),
+                                color = ProfileEmerald
                             ) {
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(14.dp),
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Surface(
-                                        modifier = Modifier.size(48.dp),
+                                        modifier = Modifier.size(46.dp),
                                         shape = CircleShape,
-                                        color = MaterialTheme.colorScheme.secondaryContainer
+                                        color = Color.White.copy(alpha = 0.22f),
+                                        border = BorderStroke(1.5.dp, Color.White.copy(alpha = 0.75f))
                                     ) {
                                         Box(contentAlignment = Alignment.Center) {
                                             Text(
                                                 text = friend.displayName.take(2).uppercase(),
+                                                color = Color.White,
                                                 fontWeight = FontWeight.Bold
                                             )
                                         }
@@ -281,26 +335,29 @@ fun ProfileScreen(
                                         Text(
                                             text = friend.displayName,
                                             style = MaterialTheme.typography.titleSmall,
+                                            color = Color.White,
                                             fontWeight = FontWeight.Bold
                                         )
                                         Text(
                                             text = "@${friend.username}",
                                             style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.primary
+                                            color = Color.White.copy(alpha = 0.84f)
                                         )
                                     }
 
                                     IconButton(onClick = { viewModel.openFriendProfile(friend) }) {
                                         Icon(
                                             imageVector = Icons.Default.Visibility,
-                                            contentDescription = "Ver Perfil do Colega"
+                                            contentDescription = "Ver Perfil do Colega",
+                                            tint = Color.White
                                         )
                                     }
 
                                     IconButton(onClick = { viewModel.startSharingWithFriend(friend) }) {
                                         Icon(
                                             imageVector = Icons.AutoMirrored.Filled.Send,
-                                            contentDescription = "Enviar Mensagem ou Receita"
+                                            contentDescription = "Enviar Mensagem ou Receita",
+                                            tint = Color.White
                                         )
                                     }
                                 }
@@ -329,12 +386,12 @@ fun ProfileScreen(
                             val isSentByMe = msg.senderId == state.user.id
                             Card(
                                 modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(12.dp),
+                                shape = RoundedCornerShape(16.dp),
                                 colors = CardDefaults.cardColors(
                                     containerColor = if (isSentByMe) {
-                                        MaterialTheme.colorScheme.surfaceContainerHigh
+                                        MaterialTheme.colorScheme.surfaceVariant
                                     } else {
-                                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
                                     }
                                 )
                             ) {
@@ -344,7 +401,7 @@ fun ProfileScreen(
                                             imageVector = Icons.Default.MailOutline,
                                             contentDescription = null,
                                             modifier = Modifier.size(18.dp),
-                                            tint = MaterialTheme.colorScheme.primary
+                                            tint = ProfileEmerald
                                         )
                                         Spacer(modifier = Modifier.width(6.dp))
                                         Text(
@@ -358,7 +415,7 @@ fun ProfileScreen(
                                         Text(
                                             text = "Receita partilhada: ${msg.recipeTitle}",
                                             style = MaterialTheme.typography.titleSmall,
-                                            color = MaterialTheme.colorScheme.primary,
+                                            color = ProfileEmerald,
                                             fontWeight = FontWeight.SemiBold
                                         )
                                     }
@@ -426,22 +483,28 @@ fun ProfileScreen(
     if (showCreateListDialog) {
         AlertDialog(
             onDismissRequest = { showCreateListDialog = false },
-            title = { Text("Criar Lista de Favoritos") },
+            shape = RoundedCornerShape(22.dp),
+            title = { Text("Criar Lista de Favoritos", fontWeight = FontWeight.Bold) },
             text = {
                 OutlinedTextField(
                     value = newListTitle,
                     onValueChange = { newListTitle = it },
-                    label = { Text("Nome da lista (ex: Lasanhas, Sobremesas)") },
+                    label = { Text("Nome da lista (ex: Lasanhas)") },
+                    shape = RoundedCornerShape(12.dp),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
             },
             confirmButton = {
-                Button(onClick = {
-                    viewModel.createFavoriteList(newListTitle)
-                    newListTitle = ""
-                    showCreateListDialog = false
-                }) {
+                Button(
+                    onClick = {
+                        viewModel.createFavoriteList(newListTitle)
+                        newListTitle = ""
+                        showCreateListDialog = false
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = ProfileEmerald)
+                ) {
                     Text("Criar")
                 }
             },
@@ -461,8 +524,8 @@ fun ProfileScreen(
 private fun EmptySectionPlaceholder(text: String) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
     ) {
         Text(
             text = text,

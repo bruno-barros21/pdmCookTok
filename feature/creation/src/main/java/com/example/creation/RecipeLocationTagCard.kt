@@ -101,12 +101,13 @@ fun RecipeLocationTagCard(
         }
     }
 
-    Card(
+    ElevatedCard(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-        )
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.elevatedCardColors(
+            containerColor = MaterialTheme.colorScheme.surface
+        ),
+        elevation = CardDefaults.elevatedCardElevation(defaultElevation = 3.dp)
     ) {
         Column(
             modifier = Modifier.padding(14.dp),
@@ -159,6 +160,7 @@ fun RecipeLocationTagCard(
                 value = locationTag,
                 onValueChange = onLocationTagChange,
                 label = { Text("Cidade / Região (ex: Porto, Portugal)") },
+                shape = RoundedCornerShape(12.dp),
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
