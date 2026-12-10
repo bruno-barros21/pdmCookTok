@@ -1,10 +1,16 @@
 package com.example.cooktok
 
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
@@ -108,8 +114,33 @@ private fun CookTokAppRoot(
 
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
     var targetFeedRecipeId by remember { mutableStateOf<String?>(null) }
     var openInventoryOnSearch by remember { mutableStateOf(false) }
+
+    // Android 17 (API 37+): Local Network Protection bloqueia 10.0.2.2 até conceder ACCESS_LOCAL_NETWORK
+    val localNetworkPermission = "android.permission.ACCESS_LOCAL_NETWORK"
+    val localNetworkLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (!granted) {
+            scope.launch {
+                snackbarHostState.showSnackbar("Permite o acesso à Rede Local para ligar ao servidor CookTok.")
+            }
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        if (Build.VERSION.SDK_INT >= 37) {
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                localNetworkPermission
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                localNetworkLauncher.launch(localNetworkPermission)
+            }
+        }
+    }
 
     fun navigateToTab(destination: CookTokDestination) {
         if (destination == CookTokDestination.CREATION) {
