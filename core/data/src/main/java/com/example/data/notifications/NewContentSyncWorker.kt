@@ -48,7 +48,7 @@ class NewContentSyncWorker(
 
         // 1. Verifica novas receitas publicadas (priorizando chefs seguidos)
         val followedIds = if (!session.isGuest && !session.userId.isNullOrBlank()) {
-            userRepository.getFriends(session.userId!!).getOrNull()?.map { it.id }?.toSet().orEmpty()
+            userRepository.getFollowing(session.userId!!).getOrNull()?.map { it.id }?.toSet().orEmpty()
         } else {
             emptySet()
         }

@@ -45,6 +45,7 @@ data class UserSession(
     val userId: String? = null,
     val username: String? = null,
     val displayName: String? = null,
+    val avatarUrl: String? = null,
     val token: String? = null,
     val preferredCategories: List<String> = emptyList()
 )

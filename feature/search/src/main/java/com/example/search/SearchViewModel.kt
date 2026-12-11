@@ -20,23 +20,26 @@ import javax.inject.Inject
 class SearchViewModel @Inject constructor(
     private val recipeRepository: RecipeRepository,
     private val userRepository: UserRepository,
-    private val sessionManager: SessionManager
+    private val sessionManager: SessionManager,
+    private val searchHistoryStore: SearchHistoryStore
 ) : ViewModel() {
 
-    private val _uiState = MutableStateFlow(SearchUiState())
+    private val _uiState = MutableStateFlow(
+        SearchUiState(recentSearches = searchHistoryStore.load())
+    )
     val uiState: StateFlow<SearchUiState> = _uiState.asStateFlow()
 
     private var allRecipesCache: List<Recipe> = emptyList()
     private var allEnrichedRecipes: List<SearchRecipeItem> = emptyList()
     private var fetchedUsers: List<User> = emptyList()
     private var remoteSearchJob: Job? = null
+    private var remoteRecipeJob: Job? = null
 
     init {
         observeRepositoryData()
         viewModelScope.launch {
             recipeRepository.refreshFeed()
         }
-        fetchUsersFromBackend("")
     }
 
     private fun observeRepositoryData() {
@@ -69,35 +72,50 @@ class SearchViewModel @Inject constructor(
 
     private fun fetchUsersFromBackend(query: String) {
         remoteSearchJob?.cancel()
+        val normalized = query.trim().removePrefix("@").trim()
+        if (normalized.isBlank()) {
+            fetchedUsers = emptyList()
+            recomputeResults()
+            return
+        }
         remoteSearchJob = viewModelScope.launch {
             val requesterId = sessionManager.currentSession.userId
-            userRepository.searchUsers(query = query, requesterId = requesterId)
+            userRepository.searchUsers(query = normalized, requesterId = requesterId)
                 .onSuccess { users ->
-                    fetchedUsers = users
-                    recomputeResults()
+                    if (_uiState.value.hasActiveUserQuery) {
+                        fetchedUsers = users
+                        recomputeResults()
+                    }
                 }
         }
     }
 
     private fun triggerRemoteInventorySearch() {
+        remoteRecipeJob?.cancel()
         val state = _uiState.value
+        if (!state.hasActiveRecipeCriteria) {
+            _uiState.update { it.copy(recipeResults = emptyList()) }
+            return
+        }
         val sortParam = when (state.filters.sortBy) {
             RecipeSortOption.HIGHEST_RATING -> "rating"
             RecipeSortOption.MOST_LIKED -> "popular"
             RecipeSortOption.SHORTEST_DURATION -> "duration"
             else -> "recent"
         }
-        viewModelScope.launch {
+        remoteRecipeJob = viewModelScope.launch {
             recipeRepository.searchByInventory(
-                query = state.query,
+                query = state.query.trim(),
                 ingredients = state.selectedInventoryIngredients.toList(),
                 maxDurationMinutes = state.filters.maxDurationMinutes,
                 difficulties = state.filters.selectedDifficulties.toList(),
                 categories = state.filters.selectedCategories.toList(),
                 sortBy = sortParam
             ).onSuccess { remoteMatches ->
-                val enriched = remoteMatches.map { enrichRecipe(it) }
-                _uiState.update { it.copy(recipeResults = enriched) }
+                if (_uiState.value.hasActiveRecipeCriteria) {
+                    val enriched = remoteMatches.map { enrichRecipe(it) }
+                    _uiState.update { it.copy(recipeResults = enriched) }
+                }
             }
         }
     }
@@ -150,17 +168,19 @@ class SearchViewModel @Inject constructor(
 
         if (clean.isNotBlank()) {
             val newEntry = RecentSearchItem(query = clean, target = currentTarget)
+            var updatedHistory: List<RecentSearchItem> = emptyList()
             _uiState.update { state ->
-                val updatedHistory = (listOf(newEntry) + state.recentSearches.filterNot {
+                updatedHistory = (listOf(newEntry) + state.recentSearches.filterNot {
                     it.query.equals(clean, ignoreCase = true) && it.target == currentTarget
                 }).take(8)
                 state.copy(query = clean, recentSearches = updatedHistory)
             }
+            searchHistoryStore.save(updatedHistory)
         }
 
         if (currentTarget == SearchTarget.USERS) {
             fetchUsersFromBackend(clean)
-        } else {
+        } else if (_uiState.value.hasActiveRecipeCriteria) {
             triggerRemoteInventorySearch()
         }
         recomputeResults()
@@ -179,13 +199,17 @@ class SearchViewModel @Inject constructor(
     }
 
     fun removeRecentSearch(item: RecentSearchItem) {
+        var updatedHistory: List<RecentSearchItem> = emptyList()
         _uiState.update { state ->
-            state.copy(recentSearches = state.recentSearches - item)
+            updatedHistory = state.recentSearches - item
+            state.copy(recentSearches = updatedHistory)
         }
+        searchHistoryStore.save(updatedHistory)
     }
 
     fun clearRecentSearches() {
         _uiState.update { it.copy(recentSearches = emptyList()) }
+        searchHistoryStore.save(emptyList())
     }
 
     // --- Botão Inventário ---
@@ -278,88 +302,94 @@ class SearchViewModel @Inject constructor(
     private fun recomputeResults() {
         val state = _uiState.value
         val q = state.query.trim()
+        val userQuery = q.removePrefix("@").trim()
 
-        // 1. Utilizadores reais vindos do user-service (com fallback para autores das receitas em cache)
-        val usersSource = if (fetchedUsers.isNotEmpty()) {
-            fetchedUsers.map { u ->
-                SearchableUser(
-                    id = u.id,
-                    displayName = u.displayName,
-                    username = u.username,
-                    bio = u.bio,
-                    followersCount = u.followersCount,
-                    publishedRecipes = allRecipesCache.filter { it.authorId == u.id }
-                )
-            }
+        // 1. Utilizadores: só pesquisa e mostra resultados se houver texto escrito (nome ou @username)
+        val filteredUsers = if (!state.hasActiveUserQuery || userQuery.isBlank()) {
+            emptyList()
         } else {
-            allRecipesCache.groupBy { it.authorId }.map { (authorId, authored) ->
-                val first = authored.first()
-                SearchableUser(
-                    id = authorId,
-                    displayName = first.authorName,
-                    username = first.authorUsername.ifBlank { authorId },
-                    bio = "Chef CookTok",
-                    followersCount = 0,
-                    publishedRecipes = authored
-                )
+            val usersSource = if (fetchedUsers.isNotEmpty()) {
+                fetchedUsers.map { u ->
+                    SearchableUser(
+                        id = u.id,
+                        displayName = u.displayName,
+                        username = u.username,
+                        bio = u.bio,
+                        avatarUrl = u.avatarUrl,
+                        followersCount = u.followersCount,
+                        publishedRecipes = allRecipesCache.filter { it.authorId == u.id }
+                    )
+                }
+            } else {
+                allRecipesCache.groupBy { it.authorId }.map { (authorId, authored) ->
+                    val first = authored.first()
+                    SearchableUser(
+                        id = authorId,
+                        displayName = first.authorName,
+                        username = first.authorUsername.ifBlank { authorId },
+                        bio = "Chef CookTok",
+                        avatarUrl = null,
+                        followersCount = 0,
+                        publishedRecipes = authored
+                    )
+                }
             }
-        }
 
-        val filteredUsers = if (q.isBlank()) {
-            usersSource
-        } else {
             usersSource.filter { user ->
-                user.displayName.contains(q, ignoreCase = true) ||
-                    user.username.contains(q, ignoreCase = true) ||
-                    user.bio.contains(q, ignoreCase = true)
+                user.displayName.contains(userQuery, ignoreCase = true) ||
+                    user.username.contains(userQuery, ignoreCase = true)
             }
         }
 
-        // 2. Receitas (filtro local instantâneo + Room offline)
-        val filteredRecipes = allEnrichedRecipes.filter { item ->
-            val recipe = item.recipe
+        // 2. Receitas: só apresenta conteúdo quando pelo menos 1 critério está ativo (título/texto, inventário ou filtros)
+        val sortedRecipes = if (!state.hasActiveRecipeCriteria) {
+            emptyList()
+        } else {
+            val filteredRecipes = allEnrichedRecipes.filter { item ->
+                val recipe = item.recipe
 
-            val matchesQuery = q.isBlank() ||
-                recipe.title.contains(q, ignoreCase = true) ||
-                item.category.contains(q, ignoreCase = true) ||
-                item.authorName.contains(q, ignoreCase = true) ||
-                item.ingredientNames.any { it.contains(q, ignoreCase = true) }
+                val matchesQuery = q.isBlank() ||
+                    recipe.title.contains(q, ignoreCase = true) ||
+                    item.category.contains(q, ignoreCase = true) ||
+                    item.authorName.contains(q, ignoreCase = true) ||
+                    item.ingredientNames.any { it.contains(q, ignoreCase = true) }
 
-            val matchesInventory = state.selectedInventoryIngredients.all { requiredIng ->
-                item.ingredientNames.any { recipeIng ->
-                    recipeIng.contains(requiredIng, ignoreCase = true)
-                } || recipe.title.contains(requiredIng, ignoreCase = true)
-            }
-
-            val maxDur = state.filters.maxDurationMinutes
-            val matchesDuration = maxDur == null || recipe.durationMinutes <= maxDur
-
-            val difficultyLabel = when (recipe.difficulty.name) {
-                "EASY" -> "Fácil"
-                "MEDIUM" -> "Média"
-                "HARD" -> "Difícil"
-                else -> recipe.difficulty.name
-            }
-            val matchesDifficulty = state.filters.selectedDifficulties.isEmpty() ||
-                state.filters.selectedDifficulties.any { diff ->
-                    recipe.difficulty.name.equals(diff, ignoreCase = true) ||
-                        difficultyLabel.equals(diff, ignoreCase = true)
+                val matchesInventory = state.selectedInventoryIngredients.all { requiredIng ->
+                    item.ingredientNames.any { recipeIng ->
+                        recipeIng.contains(requiredIng, ignoreCase = true)
+                    } || recipe.title.contains(requiredIng, ignoreCase = true)
                 }
 
-            val matchesCategory = state.filters.selectedCategories.isEmpty() ||
-                state.filters.selectedCategories.any { cat ->
-                    item.category.equals(cat, ignoreCase = true)
+                val maxDur = state.filters.maxDurationMinutes
+                val matchesDuration = maxDur == null || recipe.durationMinutes <= maxDur
+
+                val difficultyLabel = when (recipe.difficulty.name) {
+                    "EASY" -> "Fácil"
+                    "MEDIUM" -> "Média"
+                    "HARD" -> "Difícil"
+                    else -> recipe.difficulty.name
                 }
+                val matchesDifficulty = state.filters.selectedDifficulties.isEmpty() ||
+                    state.filters.selectedDifficulties.any { diff ->
+                        recipe.difficulty.name.equals(diff, ignoreCase = true) ||
+                            difficultyLabel.equals(diff, ignoreCase = true)
+                    }
 
-            matchesQuery && matchesInventory && matchesDuration && matchesDifficulty && matchesCategory
-        }
+                val matchesCategory = state.filters.selectedCategories.isEmpty() ||
+                    state.filters.selectedCategories.any { cat ->
+                        item.category.equals(cat, ignoreCase = true)
+                    }
 
-        val sortedRecipes = when (state.filters.sortBy) {
-            RecipeSortOption.RELEVANCE -> filteredRecipes
-            RecipeSortOption.HIGHEST_RATING -> filteredRecipes.sortedByDescending { it.rating }
-            RecipeSortOption.MOST_LIKED -> filteredRecipes.sortedByDescending { it.likesCount }
-            RecipeSortOption.SHORTEST_DURATION -> filteredRecipes.sortedBy { it.recipe.durationMinutes }
-            RecipeSortOption.NEWEST -> filteredRecipes.sortedByDescending { it.recipe.createdAt }
+                matchesQuery && matchesInventory && matchesDuration && matchesDifficulty && matchesCategory
+            }
+
+            when (state.filters.sortBy) {
+                RecipeSortOption.RELEVANCE -> filteredRecipes
+                RecipeSortOption.HIGHEST_RATING -> filteredRecipes.sortedByDescending { it.rating }
+                RecipeSortOption.MOST_LIKED -> filteredRecipes.sortedByDescending { it.likesCount }
+                RecipeSortOption.SHORTEST_DURATION -> filteredRecipes.sortedBy { it.recipe.durationMinutes }
+                RecipeSortOption.NEWEST -> filteredRecipes.sortedByDescending { it.recipe.createdAt }
+            }
         }
 
         _uiState.update {

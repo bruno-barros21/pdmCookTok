@@ -74,6 +74,7 @@ data class UpdateUserProfileRequestDto(
     val displayName: String,
     val username: String,
     val bio: String,
+    val avatarUrl: String? = null,
     val preferredCategories: List<String>? = null
 )
 

@@ -134,14 +134,16 @@ fun SearchScreen(
                 }
             }
 
-            // 4. Histórico de Pesquisas (Recentes)
-            item {
-                RecentSearchesSection(
-                    recentSearches = state.recentSearches,
-                    onSelectRecent = { viewModel.applyRecentSearch(it) },
-                    onRemoveRecent = { viewModel.removeRecentSearch(it) },
-                    onClearAll = { viewModel.clearRecentSearches() }
-                )
+            // 4. Histórico de Pesquisas (Recentes) — só aparece quando o utilizador já efetuou pesquisas
+            if (state.recentSearches.isNotEmpty()) {
+                item {
+                    RecentSearchesSection(
+                        recentSearches = state.recentSearches,
+                        onSelectRecent = { viewModel.applyRecentSearch(it) },
+                        onRemoveRecent = { viewModel.removeRecentSearch(it) },
+                        onClearAll = { viewModel.clearRecentSearches() }
+                    )
+                }
             }
 
             // 5. Atalho rápido "No teu Inventário" (grelha 3 colunas como no Figma!)
@@ -156,54 +158,66 @@ fun SearchScreen(
                 }
             }
 
-            // 6. Cabeçalho de Resultados
-            item {
-                val count = if (state.searchTarget == SearchTarget.RECIPES) {
-                    state.recipeResults.size
-                } else {
-                    state.userResults.size
-                }
-                Text(
-                    text = if (state.searchTarget == SearchTarget.RECIPES) {
-                        "Receitas Encontradas ($count)"
-                    } else {
-                        "Utilizadores Encontrados ($count)"
-                    },
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-
-            // 7. Lista de Resultados (Receitas ou Utilizadores)
+            // 6 & 7. Cabeçalho e Lista de Resultados (condicionais aos critérios ativos)
             if (state.searchTarget == SearchTarget.RECIPES) {
-                if (state.recipeResults.isEmpty()) {
+                if (!state.hasActiveRecipeCriteria) {
                     item {
                         EmptySearchPlaceholder(
-                            text = "Nenhuma receita corresponde à tua pesquisa ou aos ingredientes selecionados no inventário."
+                            text = "Escreve um título, seleciona ingredientes no Inventário ou aplica Filtros para pesquisar receitas."
                         )
                     }
                 } else {
-                    items(state.recipeResults, key = { it.recipe.id }) { item ->
-                        SearchRecipeCard(
-                            item = item,
-                            selectedInventory = state.selectedInventoryIngredients,
-                            onClick = { viewModel.openRecipeDetail(item) }
+                    item {
+                        Text(
+                            text = "Receitas Encontradas (${state.recipeResults.size})",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
                         )
+                    }
+                    if (state.recipeResults.isEmpty()) {
+                        item {
+                            EmptySearchPlaceholder(
+                                text = "Nenhuma receita corresponde à tua pesquisa ou aos ingredientes selecionados no inventário."
+                            )
+                        }
+                    } else {
+                        items(state.recipeResults, key = { it.recipe.id }) { item ->
+                            SearchRecipeCard(
+                                item = item,
+                                selectedInventory = state.selectedInventoryIngredients,
+                                onClick = { viewModel.openRecipeDetail(item) }
+                            )
+                        }
                     }
                 }
             } else {
-                if (state.userResults.isEmpty()) {
+                if (!state.hasActiveUserQuery) {
                     item {
                         EmptySearchPlaceholder(
-                            text = "Nenhum utilizador encontrado com \"${state.query}\"."
+                            text = "Escreve o nome ou @username de um utilizador para pesquisar."
                         )
                     }
                 } else {
-                    items(state.userResults, key = { it.id }) { user ->
-                        SearchUserCard(
-                            user = user,
-                            onClick = { viewModel.openUserDetail(user) }
+                    item {
+                        Text(
+                            text = "Utilizadores Encontrados (${state.userResults.size})",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
                         )
+                    }
+                    if (state.userResults.isEmpty()) {
+                        item {
+                            EmptySearchPlaceholder(
+                                text = "Nenhum utilizador encontrado com \"${state.query}\"."
+                            )
+                        }
+                    } else {
+                        items(state.userResults, key = { it.id }) { user ->
+                            SearchUserCard(
+                                user = user,
+                                onClick = { viewModel.openUserDetail(user) }
+                            )
+                        }
                     }
                 }
             }

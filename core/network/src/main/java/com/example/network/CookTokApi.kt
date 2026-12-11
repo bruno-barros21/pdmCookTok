@@ -44,6 +44,11 @@ interface CookTokApi {
         @Path("id") userId: String
     ): List<UserDto>
 
+    @GET("api/users/{id}/following")
+    suspend fun fetchUserFollowing(
+        @Path("id") userId: String
+    ): List<UserDto>
+
     @POST("api/users/{id}/follow")
     suspend fun followUser(
         @Path("id") followerId: String,

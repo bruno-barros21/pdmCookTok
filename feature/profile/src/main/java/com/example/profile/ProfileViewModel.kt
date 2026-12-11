@@ -52,6 +52,7 @@ class ProfileViewModel @Inject constructor(
                                 id = userId,
                                 username = session.username ?: state.user.username,
                                 displayName = session.displayName ?: state.user.displayName,
+                                avatarUrl = session.avatarUrl ?: state.user.avatarUrl,
                                 preferredCategories = session.preferredCategories
                             )
                         )
@@ -122,6 +123,7 @@ class ProfileViewModel @Inject constructor(
                             displayName = u.displayName,
                             username = u.username,
                             bio = u.bio,
+                            avatarUrl = u.avatarUrl,
                             preferredCategories = u.preferredCategories,
                             followersCount = u.followersCount,
                             followingCount = u.followingCount
@@ -137,6 +139,7 @@ class ProfileViewModel @Inject constructor(
                         displayName = u.displayName,
                         username = u.username,
                         bio = u.bio,
+                        avatarUrl = u.avatarUrl,
                         followersCount = u.followersCount,
                         followingCount = u.followingCount,
                         publishedRecipes = allRecipesCache.filter { it.authorId == u.id }
@@ -211,7 +214,8 @@ class ProfileViewModel @Inject constructor(
                 displayName = cleanName,
                 username = cleanUsername,
                 bio = newBio.trim(),
-                preferredCategories = preferredCategories
+                preferredCategories = preferredCategories,
+                avatarUrl = _uiState.value.user.avatarUrl
             ).onSuccess { updated ->
                 _uiState.update { state ->
                     state.copy(
@@ -220,6 +224,7 @@ class ProfileViewModel @Inject constructor(
                             displayName = updated.displayName,
                             username = updated.username,
                             bio = updated.bio,
+                            avatarUrl = updated.avatarUrl,
                             preferredCategories = updated.preferredCategories,
                             followersCount = updated.followersCount,
                             followingCount = updated.followingCount
@@ -237,6 +242,84 @@ class ProfileViewModel @Inject constructor(
                 }
             }
         }
+    }
+
+    // --- Foto de Perfil Customizável (Upload media-service + Persistência user-service) ---
+    fun updateProfilePhotoFromUri(uriString: String) {
+        val userId = sessionManager.currentSession.userId ?: return
+        val currentUser = _uiState.value.user
+        viewModelScope.launch {
+            _uiState.update { it.copy(isUploadingAvatar = true) }
+            val uploadResult = userRepository.uploadProfilePhoto(uriString, userId)
+            val uploadedUrl = uploadResult.getOrElse { err ->
+                _uiState.update {
+                    it.copy(
+                        isUploadingAvatar = false,
+                        userMessage = err.message ?: "Não foi possível carregar a foto de perfil."
+                    )
+                }
+                return@launch
+            }
+
+            userRepository.updateUserProfile(
+                userId = userId,
+                displayName = currentUser.displayName.ifBlank { sessionManager.currentSession.displayName ?: "Chef CookTok" },
+                username = currentUser.username.ifBlank { sessionManager.currentSession.username ?: userId },
+                bio = currentUser.bio,
+                preferredCategories = currentUser.preferredCategories,
+                avatarUrl = uploadedUrl
+            ).onSuccess { updated ->
+                _uiState.update { state ->
+                    state.copy(
+                        isUploadingAvatar = false,
+                        user = state.user.copy(avatarUrl = updated.avatarUrl),
+                        userMessage = "Foto de perfil atualizada!"
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isUploadingAvatar = false,
+                        userMessage = err.message ?: "Erro ao guardar a foto de perfil no servidor."
+                    )
+                }
+            }
+        }
+    }
+
+    fun removeProfilePhoto() {
+        val userId = sessionManager.currentSession.userId ?: return
+        val currentUser = _uiState.value.user
+        viewModelScope.launch {
+            _uiState.update { it.copy(isUploadingAvatar = true) }
+            userRepository.updateUserProfile(
+                userId = userId,
+                displayName = currentUser.displayName.ifBlank { sessionManager.currentSession.displayName ?: "Chef CookTok" },
+                username = currentUser.username.ifBlank { sessionManager.currentSession.username ?: userId },
+                bio = currentUser.bio,
+                preferredCategories = currentUser.preferredCategories,
+                avatarUrl = ""
+            ).onSuccess {
+                _uiState.update { state ->
+                    state.copy(
+                        isUploadingAvatar = false,
+                        user = state.user.copy(avatarUrl = null),
+                        userMessage = "Foto de perfil removida."
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isUploadingAvatar = false,
+                        userMessage = err.message ?: "Erro ao remover a foto de perfil."
+                    )
+                }
+            }
+        }
+    }
+
+    fun notifyMessage(message: String) {
+        _uiState.update { it.copy(userMessage = message) }
     }
 
     // --- Listas de Favoritos Personalizadas (Persistidas no social-service + Room) ---

@@ -28,6 +28,7 @@ class SessionManager @Inject constructor(
             userId = user.id,
             username = user.username,
             displayName = user.displayName,
+            avatarUrl = user.avatarUrl,
             token = token,
             preferredCategories = user.preferredCategories
         )
@@ -41,6 +42,7 @@ class SessionManager @Inject constructor(
         val updated = current.copy(
             username = user.username,
             displayName = user.displayName,
+            avatarUrl = user.avatarUrl,
             preferredCategories = user.preferredCategories
         )
         persistSession(updated)
@@ -54,6 +56,7 @@ class SessionManager @Inject constructor(
             .remove(KEY_USER_ID)
             .remove(KEY_USERNAME)
             .remove(KEY_DISPLAY_NAME)
+            .remove(KEY_AVATAR_URL)
             .remove(KEY_TOKEN)
             .remove(KEY_PREFERRED_CATEGORIES)
             .apply()
@@ -80,6 +83,7 @@ class SessionManager @Inject constructor(
             userId = userId,
             username = prefs.getString(KEY_USERNAME, null),
             displayName = prefs.getString(KEY_DISPLAY_NAME, null),
+            avatarUrl = prefs.getString(KEY_AVATAR_URL, null),
             token = prefs.getString(KEY_TOKEN, null),
             preferredCategories = categories
         )
@@ -91,6 +95,7 @@ class SessionManager @Inject constructor(
             .putString(KEY_USER_ID, session.userId)
             .putString(KEY_USERNAME, session.username)
             .putString(KEY_DISPLAY_NAME, session.displayName)
+            .putString(KEY_AVATAR_URL, session.avatarUrl)
             .putString(KEY_TOKEN, session.token)
             .putString(KEY_PREFERRED_CATEGORIES, session.preferredCategories.joinToString("|"))
             .apply()
@@ -102,6 +107,7 @@ class SessionManager @Inject constructor(
         private const val KEY_USER_ID = "user_id"
         private const val KEY_USERNAME = "username"
         private const val KEY_DISPLAY_NAME = "display_name"
+        private const val KEY_AVATAR_URL = "avatar_url"
         private const val KEY_TOKEN = "token"
         private const val KEY_PREFERRED_CATEGORIES = "preferred_categories"
         private const val KEY_LAST_NOTIF_SYNC = "last_notif_sync"

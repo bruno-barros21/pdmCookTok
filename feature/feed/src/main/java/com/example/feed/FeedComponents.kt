@@ -60,6 +60,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
+import com.example.model.FavoriteList
 import kotlinx.coroutines.delay
 import java.util.Locale
 
@@ -1317,7 +1318,7 @@ fun FeedFriendsListSheet(
                 fontWeight = FontWeight.Bold
             )
             Text(
-                text = "Toca no olho para abrir o perfil de um chef.",
+                text = "Seguimento mútuo — toca no olho para abrir o perfil.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -1330,7 +1331,7 @@ fun FeedFriendsListSheet(
                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
                 ) {
                     Text(
-                        text = "Ainda não segues nenhum chef. Carrega em \"Seguir\" num vídeo do Feed ou procura amigos na Pesquisa!",
+                        text = "Ainda não tens amigos mútuos. Para alguém aparecer aqui, vocês precisam de se seguir mutuamente!",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(16.dp)
@@ -1363,12 +1364,21 @@ fun FeedFriendsListSheet(
                                     color = Color.White.copy(alpha = 0.22f),
                                     border = BorderStroke(1.5.dp, Color.White.copy(alpha = 0.7f))
                                 ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Text(
-                                            text = friend.displayName.take(2).uppercase(),
-                                            color = Color.White,
-                                            fontWeight = FontWeight.Bold
+                                    if (!friend.avatarUrl.isNullOrBlank()) {
+                                        AsyncImage(
+                                            model = friend.avatarUrl,
+                                            contentDescription = "Foto de ${friend.displayName}",
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize()
                                         )
+                                    } else {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Text(
+                                                text = friend.displayName.take(2).uppercase(),
+                                                color = Color.White,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
                                     }
                                 }
                                 Spacer(modifier = Modifier.width(12.dp))
@@ -1453,13 +1463,22 @@ fun FeedFriendProfileSheet(
                         color = Color.White.copy(alpha = 0.22f),
                         border = BorderStroke(1.5.dp, Color.White)
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Text(
-                                text = friend.displayName.take(2).uppercase(),
-                                style = MaterialTheme.typography.titleLarge,
-                                color = Color.White,
-                                fontWeight = FontWeight.Bold
+                        if (!friend.avatarUrl.isNullOrBlank()) {
+                            AsyncImage(
+                                model = friend.avatarUrl,
+                                contentDescription = "Foto de ${friend.displayName}",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
                             )
+                        } else {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = friend.displayName.take(2).uppercase(),
+                                    style = MaterialTheme.typography.titleLarge,
+                                    color = Color.White,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
                         }
                     }
                     Spacer(modifier = Modifier.width(12.dp))
@@ -1558,7 +1577,7 @@ fun FeedShareDialog(
         text = {
             if (friends.isEmpty()) {
                 Text(
-                    text = "Sem utilizadores disponíveis de momento para partilha direta (verifica a ligação ao servidor).",
+                    text = "Ainda não tens amigos mútuos para partilha direta. Quando te seguirem de volta, aparecem aqui!",
                     style = MaterialTheme.typography.bodyMedium
                 )
             } else {
@@ -1600,4 +1619,247 @@ fun FeedShareDialog(
             }
         }
     )
+}
+
+/**
+ * Janela compacta (BottomSheet) aberta ao tocar no botão Guardar do Feed:
+ * permite guardar/remover dos Favoritos Gerais e/ou associar a Listas Personalizadas
+ * (incluindo criar uma nova lista no momento).
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SaveRecipeBottomSheet(
+    item: FeedRecipeItem,
+    customLists: List<FavoriteList>,
+    onToggleGeneralFavorite: () -> Unit,
+    onToggleCustomList: (String) -> Unit,
+    onCreateListAndSave: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var showNewListInput by remember { mutableStateOf(false) }
+    var newListName by remember { mutableStateOf("") }
+    val isInGeneralFavorites = item.recipe.isFavorite
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        containerColor = MaterialTheme.colorScheme.surface
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .imePadding()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 22.dp)
+        ) {
+            Text(
+                text = "Guardar Receita",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                text = item.recipe.title,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            // 1. Favoritos (Geral)
+            Surface(
+                onClick = onToggleGeneralFavorite,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+                color = if (isInGeneralFavorites) FeedEmerald.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                border = BorderStroke(
+                    width = 1.dp,
+                    color = if (isInGeneralFavorites) FeedEmerald else Color.Transparent
+                )
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        modifier = Modifier.size(38.dp),
+                        shape = CircleShape,
+                        color = if (isInGeneralFavorites) FeedEmerald else MaterialTheme.colorScheme.surface
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = if (isInGeneralFavorites) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
+                                contentDescription = null,
+                                tint = if (isInGeneralFavorites) Color.White else FeedEmerald,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Favoritos (Geral)",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = if (isInGeneralFavorites) "Guardada nos teus favoritos gerais" else "Guardar na coleção principal",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Checkbox(
+                        checked = isInGeneralFavorites,
+                        onCheckedChange = { onToggleGeneralFavorite() },
+                        colors = CheckboxDefaults.colors(checkedColor = FeedEmerald)
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "As Minhas Listas",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                TextButton(onClick = { showNewListInput = !showNewListInput }) {
+                    Icon(
+                        imageVector = if (showNewListInput) Icons.Default.Close else Icons.Default.Add,
+                        contentDescription = null,
+                        tint = FeedEmerald,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = if (showNewListInput) "Fechar" else "Nova Lista",
+                        color = FeedEmerald,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+
+            AnimatedVisibility(visible = showNewListInput) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = newListName,
+                        onValueChange = { newListName = it },
+                        placeholder = { Text("Ex: Jantares Rápidos") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f)
+                    )
+                    Button(
+                        enabled = newListName.isNotBlank(),
+                        onClick = {
+                            onCreateListAndSave(newListName)
+                            newListName = ""
+                            showNewListInput = false
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = FeedEmerald)
+                    ) {
+                        Text("Criar")
+                    }
+                }
+            }
+
+            if (customLists.isEmpty()) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                ) {
+                    Text(
+                        text = "Ainda não criaste listas personalizadas. Toca em \"+ Nova Lista\" para organizar as tuas receitas!",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(14.dp)
+                    )
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 220.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(customLists, key = { it.id }) { list ->
+                        val isInList = item.recipe.id in list.recipeIds
+                        Surface(
+                            onClick = { onToggleCustomList(list.id) },
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (isInList) FeedEmerald.copy(alpha = 0.10f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                            border = BorderStroke(
+                                width = 1.dp,
+                                color = if (isInList) FeedEmerald.copy(alpha = 0.6f) else Color.Transparent
+                            )
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Folder,
+                                    contentDescription = null,
+                                    tint = FeedEmerald,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = list.name,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "${list.recipeIds.size} receita(s)",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Checkbox(
+                                    checked = isInList,
+                                    onCheckedChange = { onToggleCustomList(list.id) },
+                                    colors = CheckboxDefaults.colors(checkedColor = FeedEmerald)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+            Button(
+                onClick = onDismiss,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp),
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = FeedEmerald)
+            ) {
+                Text("Concluir", fontWeight = FontWeight.Bold)
+            }
+        }
+    }
 }

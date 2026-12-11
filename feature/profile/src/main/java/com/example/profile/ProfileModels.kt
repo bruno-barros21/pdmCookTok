@@ -9,6 +9,7 @@ data class UserProfileData(
     val displayName: String = "",
     val username: String = "",
     val bio: String = "",
+    val avatarUrl: String? = null,
     val preferredCategories: List<String> = emptyList(),
     val followersCount: Int = 0,
     val followingCount: Int = 0
@@ -19,6 +20,7 @@ data class FriendProfile(
     val displayName: String,
     val username: String,
     val bio: String,
+    val avatarUrl: String? = null,
     val followersCount: Int,
     val followingCount: Int,
     val publishedRecipes: List<Recipe> = emptyList()
@@ -44,6 +46,7 @@ data class CreatorStats(
 data class ProfileUiState(
     val isGuest: Boolean = true,
     val isLoading: Boolean = false,
+    val isUploadingAvatar: Boolean = false,
     val user: UserProfileData = UserProfileData(),
     /** Tab ativo: 0 = Receitas & Stats, 1 = Favoritos, 2 = Amigos, 3 = Mensagens */
     val selectedTab: Int = 0,

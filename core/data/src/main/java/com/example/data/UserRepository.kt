@@ -1,11 +1,19 @@
 package com.example.data
 
+import android.content.Context
+import android.net.Uri
 import com.example.model.User
 import com.example.network.AuthRequestDto
 import com.example.network.CookTokApi
 import com.example.network.FollowRequestDto
+import com.example.network.MediaPartFactory
+import com.example.network.NetworkConfig
+import com.example.network.NetworkErrorParser
 import com.example.network.UpdateUserProfileRequestDto
 import com.example.network.toDomain
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -25,15 +33,19 @@ interface UserRepository {
         displayName: String,
         username: String,
         bio: String,
+        avatarUrl: String? = null,
         preferredCategories: List<String>? = null
     ): Result<User>
+    suspend fun uploadProfilePhoto(uriString: String, userId: String): Result<String>
     suspend fun getFriends(userId: String): Result<List<User>>
+    suspend fun getFollowing(userId: String): Result<List<User>>
     suspend fun followUser(followerId: String, targetUserId: String): Result<User>
     suspend fun unfollowUser(followerId: String, targetUserId: String): Result<User>
 }
 
 @Singleton
 class NetworkUserRepository @Inject constructor(
+    @ApplicationContext private val context: Context,
     private val cookTokApi: CookTokApi,
     private val sessionManager: SessionManager
 ) : UserRepository {
@@ -43,6 +55,8 @@ class NetworkUserRepository @Inject constructor(
         val user = response.user.toDomain()
         sessionManager.setAuthenticatedUser(user, response.token)
         user
+    }.recoverCatching { err ->
+        throw IllegalStateException(NetworkErrorParser.toReadableMessage(err), err)
     }
 
     override suspend fun register(
@@ -64,6 +78,8 @@ class NetworkUserRepository @Inject constructor(
         val user = response.user.toDomain()
         sessionManager.setAuthenticatedUser(user, response.token)
         user
+    }.recoverCatching { err ->
+        throw IllegalStateException(NetworkErrorParser.toReadableMessage(err), err)
     }
 
     override suspend fun searchUsers(query: String, requesterId: String?): Result<List<User>> = runCatching {
@@ -81,6 +97,7 @@ class NetworkUserRepository @Inject constructor(
         displayName: String,
         username: String,
         bio: String,
+        avatarUrl: String?,
         preferredCategories: List<String>?
     ): Result<User> = runCatching {
         val user = cookTokApi.updateUserProfile(
@@ -89,15 +106,46 @@ class NetworkUserRepository @Inject constructor(
                 displayName = displayName,
                 username = username,
                 bio = bio,
+                avatarUrl = avatarUrl,
                 preferredCategories = preferredCategories
             )
         ).toDomain()
         sessionManager.updateUserProfile(user)
         user
+    }.recoverCatching { err ->
+        throw IllegalStateException(NetworkErrorParser.toReadableMessage(err), err)
     }
+
+    override suspend fun uploadProfilePhoto(uriString: String, userId: String): Result<String> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val uri = Uri.parse(uriString)
+                val mimeType = context.contentResolver.getType(uri) ?: "image/jpeg"
+                val ext = when {
+                    mimeType.contains("png") -> ".png"
+                    mimeType.contains("webp") -> ".webp"
+                    else -> ".jpg"
+                }
+                val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                    ?: throw IllegalStateException("Não foi possível ler a imagem selecionada.")
+                val fileName = "avatar_${userId}_${System.currentTimeMillis()}$ext"
+                val uploaded = MediaPartFactory.uploadMediaBytes(
+                    api = cookTokApi,
+                    bytes = bytes,
+                    fileName = fileName,
+                    mimeType = mimeType,
+                    ownerId = userId
+                )
+                NetworkConfig.resolveMediaUrl(uploaded.url) ?: uploaded.url
+            }
+        }
 
     override suspend fun getFriends(userId: String): Result<List<User>> = runCatching {
         cookTokApi.fetchUserFriends(userId).map { it.toDomain() }
+    }
+
+    override suspend fun getFollowing(userId: String): Result<List<User>> = runCatching {
+        cookTokApi.fetchUserFollowing(userId).map { it.toDomain() }
     }
 
     override suspend fun followUser(followerId: String, targetUserId: String): Result<User> = runCatching {

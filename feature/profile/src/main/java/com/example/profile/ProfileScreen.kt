@@ -1,5 +1,12 @@
 package com.example.profile
 
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -22,9 +29,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.hilt.navigation.compose.hiltViewModel
+import coil.compose.AsyncImage
+import java.io.File
 
 private val ProfileEmerald = Color(0xFF1E8E52)
 
@@ -37,9 +50,46 @@ fun ProfileScreen(
 ) {
     val state by viewModel.uiState.collectAsState()
     val snackbarHostState = remember { SnackbarHostState() }
+    val context = LocalContext.current
 
     var showCreateListDialog by remember { mutableStateOf(false) }
     var newListTitle by remember { mutableStateOf("") }
+    var showPhotoPickerSheet by remember { mutableStateOf(false) }
+    var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
+
+    val galleryPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.updateProfilePhotoFromUri(uri.toString())
+        }
+    }
+
+    val takePictureLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicture()
+    ) { success ->
+        val uri = pendingCameraUri
+        if (success && uri != null) {
+            viewModel.updateProfilePhotoFromUri(uri.toString())
+        }
+        pendingCameraUri = null
+    }
+
+    val launchCameraCapture = {
+        val uri = createAvatarTempUri(context)
+        pendingCameraUri = uri
+        takePictureLauncher.launch(uri)
+    }
+
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            launchCameraCapture()
+        } else {
+            viewModel.notifyMessage("Permissão de câmara recusada.")
+        }
+    }
 
     LaunchedEffect(state.userMessage) {
         state.userMessage?.let { msg ->
@@ -109,6 +159,8 @@ fun ProfileScreen(
                     user = state.user,
                     recipesCount = state.createdRecipes.size,
                     friendsCount = state.friends.size,
+                    isUploadingAvatar = state.isUploadingAvatar,
+                    onAvatarClick = { showPhotoPickerSheet = true },
                     onEditClick = { viewModel.openEditProfile() }
                 )
             }
@@ -285,7 +337,7 @@ fun ProfileScreen(
                 2 -> {
                     item {
                         Text(
-                            text = "Amigos (${state.friends.size})",
+                            text = "Amigos Mútuos (${state.friends.size})",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold
                         )
@@ -294,7 +346,7 @@ fun ProfileScreen(
                     if (state.friends.isEmpty()) {
                         item {
                             EmptySectionPlaceholder(
-                                text = "Ainda não segues ninguém. Explora o Feed ou a Pesquisa para seguir outros chefs!"
+                                text = "Ainda não tens amigos mútuos. Para alguém aparecer aqui, vocês têm de se seguir mutuamente!"
                             )
                         }
                     } else {
@@ -320,12 +372,21 @@ fun ProfileScreen(
                                         color = Color.White.copy(alpha = 0.22f),
                                         border = BorderStroke(1.5.dp, Color.White.copy(alpha = 0.75f))
                                     ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Text(
-                                                text = friend.displayName.take(2).uppercase(),
-                                                color = Color.White,
-                                                fontWeight = FontWeight.Bold
+                                        if (!friend.avatarUrl.isNullOrBlank()) {
+                                            AsyncImage(
+                                                model = friend.avatarUrl,
+                                                contentDescription = "Foto de ${friend.displayName}",
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.fillMaxSize()
                                             )
+                                        } else {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Text(
+                                                    text = friend.displayName.take(2).uppercase(),
+                                                    color = Color.White,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                            }
                                         }
                                     }
 
@@ -439,10 +500,41 @@ fun ProfileScreen(
     if (state.isEditingProfile) {
         EditProfileBottomSheet(
             user = state.user,
+            isUploadingAvatar = state.isUploadingAvatar,
+            onChangePhotoClick = { showPhotoPickerSheet = true },
             onDismiss = { viewModel.closeEditProfile() },
             onSave = { name, username, bio, interests ->
                 viewModel.saveProfileChanges(name, username, bio, interests)
             }
+        )
+    }
+
+    if (showPhotoPickerSheet) {
+        ProfilePhotoPickerBottomSheet(
+            hasCurrentPhoto = !state.user.avatarUrl.isNullOrBlank(),
+            onPickFromGallery = {
+                showPhotoPickerSheet = false
+                galleryPickerLauncher.launch(
+                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                )
+            },
+            onTakePhoto = {
+                showPhotoPickerSheet = false
+                val hasCameraPerm = ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.CAMERA
+                ) == PackageManager.PERMISSION_GRANTED
+                if (hasCameraPerm) {
+                    launchCameraCapture()
+                } else {
+                    cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                }
+            },
+            onRemovePhoto = {
+                showPhotoPickerSheet = false
+                viewModel.removeProfilePhoto()
+            },
+            onDismiss = { showPhotoPickerSheet = false }
         )
     }
 
@@ -534,4 +626,14 @@ private fun EmptySectionPlaceholder(text: String) {
             modifier = Modifier.padding(20.dp)
         )
     }
+}
+
+private fun createAvatarTempUri(context: Context): Uri {
+    val dir = File(context.cacheDir, "profile_avatars").apply { mkdirs() }
+    val file = File(dir, "avatar_${System.currentTimeMillis()}.jpg")
+    return FileProvider.getUriForFile(
+        context,
+        "${context.packageName}.fileprovider",
+        file
+    )
 }

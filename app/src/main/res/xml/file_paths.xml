@@ -3,4 +3,7 @@
     <cache-path
         name="creation_media"
         path="creation_media/" />
+    <cache-path
+        name="profile_avatars"
+        path="profile_avatars/" />
 </paths>

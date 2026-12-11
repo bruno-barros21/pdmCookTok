@@ -7,8 +7,10 @@ import com.example.data.SessionManager
 import com.example.data.SocialRepository
 import com.example.data.UserRepository
 import com.example.model.Comment
+import com.example.model.FavoriteList
 import com.example.model.Recipe
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -31,6 +33,8 @@ class FeedViewModel @Inject constructor(
     private var allRecipesCache: List<Recipe> = emptyList()
     private var allFeedItems: List<FeedRecipeItem> = emptyList()
     private var myRatingsByRecipe: Map<String, Int> = emptyMap()
+    private var customListsCache: List<FavoriteList> = emptyList()
+    private var favoriteListsJob: Job? = null
     private val commentsCache = mutableMapOf<String, List<FeedComment>>()
     private val viewedInSession = mutableSetOf<String>()
 
@@ -69,40 +73,66 @@ class FeedViewModel @Inject constructor(
                 }
 
                 if (!session.isGuest && !session.userId.isNullOrBlank()) {
+                    observeFavoriteLists(session.userId!!)
                     loadUserSocialContext(session.userId!!)
                     refreshFeedFromBackend(userId = session.userId, reshuffle = sessionChanged)
                 } else {
+                    favoriteListsJob?.cancel()
+                    customListsCache = emptyList()
                     myRatingsByRecipe = emptyMap()
-                    _uiState.update { it.copy(followedAuthorIds = emptySet()) }
+                    _uiState.update {
+                        it.copy(
+                            followedAuthorIds = emptySet(),
+                            friends = emptyList(),
+                            customFavoriteLists = emptyList(),
+                            selectedRecipeForSave = null
+                        )
+                    }
                     refreshFeedFromBackend(userId = null, reshuffle = sessionChanged)
                 }
             }
         }
     }
 
+    private fun observeFavoriteLists(userId: String) {
+        favoriteListsJob?.cancel()
+        favoriteListsJob = viewModelScope.launch {
+            socialRepository.observeFavoriteLists(userId).collect { lists ->
+                customListsCache = lists
+                _uiState.update { it.copy(customFavoriteLists = lists) }
+                rebuildFeedItemsFromCache(reshuffle = false)
+            }
+        }
+        viewModelScope.launch {
+            socialRepository.refreshFavoriteLists(userId)
+        }
+    }
+
     private fun loadUserSocialContext(userId: String) {
+        // 1. Utilizadores que o utilizador segue (mesmo unilateralmente) -> botão "Seguir" e algoritmo "Para Ti"
+        viewModelScope.launch {
+            userRepository.getFollowing(userId).onSuccess { following ->
+                val followedIds = following.map { it.id }.toSet()
+                _uiState.update { it.copy(followedAuthorIds = followedIds) }
+                recomputeFeedOrderAndFilters(reshuffle = false)
+            }
+        }
+        // 2. Amigos = APENAS seguimento mútuo (A segue B E B segue A)
         viewModelScope.launch {
             userRepository.getFriends(userId).onSuccess { friends ->
-                val followedIds = friends.map { it.id }.toSet()
                 val feedFriends = friends.map { u ->
                     FeedFriend(
                         id = u.id,
                         displayName = u.displayName,
                         username = u.username,
                         bio = u.bio,
+                        avatarUrl = u.avatarUrl,
                         followersCount = u.followersCount,
                         followingCount = u.followingCount,
                         publishedRecipes = allRecipesCache.filter { it.authorId == u.id }
                     )
                 }
-                _uiState.update {
-                    it.copy(
-                        followedAuthorIds = followedIds,
-                        friends = feedFriends
-                    )
-                }
-                // Atualiza sem baralhar a posição atual do utilizador no Pager
-                recomputeFeedOrderAndFilters(reshuffle = false)
+                _uiState.update { it.copy(friends = feedFriends) }
             }
         }
         viewModelScope.launch {
@@ -159,6 +189,7 @@ class FeedViewModel @Inject constructor(
     }
 
     private fun rebuildFeedItemsFromCache(reshuffle: Boolean = false) {
+        val recipeIdsInLists = customListsCache.flatMap { it.recipeIds }.toSet()
         allFeedItems = allRecipesCache.map { recipe ->
             val ingredients = recipe.ingredients.map { ing ->
                 val qty = listOf(ing.quantity, ing.unit).filter { it.isNotBlank() }.joinToString(" ")
@@ -180,7 +211,7 @@ class FeedViewModel @Inject constructor(
                 likesCount = recipe.likesCount,
                 commentsCount = maxOf(recipe.commentsCount, commentsCache[recipe.id]?.size ?: 0),
                 isLikedByMe = recipe.isLiked,
-                isFavoriteByMe = recipe.isFavorite,
+                isFavoriteByMe = recipe.isFavorite || recipe.id in recipeIdsInLists,
                 averageRating = recipe.averageRating,
                 ratingsCount = recipe.ratingsCount,
                 myStarRating = myRatingsByRecipe[recipe.id],
@@ -255,13 +286,17 @@ class FeedViewModel @Inject constructor(
         val refreshedRating = state.selectedRecipeForRating?.let { open ->
             ordered.firstOrNull { it.recipe.id == open.recipe.id } ?: open
         }
+        val refreshedSave = state.selectedRecipeForSave?.let { open ->
+            ordered.firstOrNull { it.recipe.id == open.recipe.id } ?: open
+        }
 
         _uiState.update {
             it.copy(
                 feedItems = ordered,
                 selectedRecipeForDetails = refreshedDetail,
                 selectedRecipeForComments = refreshedComments,
-                selectedRecipeForRating = refreshedRating
+                selectedRecipeForRating = refreshedRating,
+                selectedRecipeForSave = refreshedSave
             )
         }
     }
@@ -352,26 +387,76 @@ class FeedViewModel @Inject constructor(
         }
     }
 
-    // --- Favorito (Bloqueado para Visitantes) ---
-    fun toggleFavorite(recipeId: String) {
+    // --- Guardar Receita: Janela de Favoritos Gerais + Listas Personalizadas ---
+    fun openSaveSheet(item: FeedRecipeItem) {
+        val userId = sessionManager.currentSession.userId
+        if (_uiState.value.isGuest || userId.isNullOrBlank()) {
+            notifyGuestRestriction("guardar receitas nos favoritos ou listas")
+            return
+        }
+        viewModelScope.launch {
+            socialRepository.refreshFavoriteLists(userId)
+        }
+        _uiState.update { it.copy(selectedRecipeForSave = item) }
+    }
+
+    fun closeSaveSheet() {
+        _uiState.update { it.copy(selectedRecipeForSave = null) }
+    }
+
+    fun toggleGeneralFavorite(recipeId: String) {
         if (_uiState.value.isGuest) {
             notifyGuestRestriction("guardar receitas nos favoritos")
             return
         }
 
         val item = allFeedItems.firstOrNull { it.recipe.id == recipeId }
-        val nowFav = !(item?.isFavoriteByMe ?: false)
+        val nowFav = !(item?.recipe?.isFavorite ?: false)
         _uiState.update {
             it.copy(
                 userMessage = if (nowFav) {
-                    "\"${item?.recipe?.title.orEmpty()}\" guardada nos Favoritos!"
+                    "\"${item?.recipe?.title.orEmpty()}\" guardada nos Favoritos gerais!"
                 } else {
-                    "\"${item?.recipe?.title.orEmpty()}\" removida dos Favoritos."
+                    "\"${item?.recipe?.title.orEmpty()}\" removida dos Favoritos gerais."
                 }
             )
         }
         viewModelScope.launch {
             recipeRepository.toggleFavorite(recipeId)
+        }
+    }
+
+    fun toggleRecipeInCustomList(recipeId: String, listId: String) {
+        val userId = sessionManager.currentSession.userId ?: return
+        val targetList = customListsCache.firstOrNull { it.id == listId } ?: return
+        val alreadyIn = recipeId in targetList.recipeIds
+        viewModelScope.launch {
+            if (alreadyIn) {
+                socialRepository.removeRecipeFromList(userId, listId, recipeId)
+                _uiState.update { it.copy(userMessage = "Removida da lista \"${targetList.name}\".") }
+            } else {
+                socialRepository.addRecipeToList(userId, listId, recipeId)
+                _uiState.update { it.copy(userMessage = "Guardada na lista \"${targetList.name}\"!") }
+            }
+        }
+    }
+
+    fun createListAndSaveRecipe(listName: String, recipeId: String) {
+        val userId = sessionManager.currentSession.userId ?: return
+        val trimmed = listName.trim()
+        if (trimmed.isBlank() || trimmed.equals("Todas", ignoreCase = true)) {
+            _uiState.update { it.copy(userMessage = "Escolhe um nome válido para a lista.") }
+            return
+        }
+        viewModelScope.launch {
+            socialRepository.createFavoriteList(userId, trimmed).onSuccess { created ->
+                socialRepository.addRecipeToList(userId, created.id, recipeId)
+                _uiState.update {
+                    it.copy(userMessage = "Lista \"$trimmed\" criada e receita guardada!")
+                }
+            }.onFailure {
+                _uiState.update { it.copy(userMessage = "Não foi possível criar a lista.") }
+            }
         }
     }
 
@@ -527,30 +612,15 @@ class FeedViewModel @Inject constructor(
         recomputeFeedOrderAndFilters(reshuffle = true)
     }
 
-    // --- Amigos ---
+    // --- Amigos (APENAS seguimento mútuo) ---
     fun setFriendsSheetOpen(open: Boolean) {
         if (open) {
             val userId = sessionManager.currentSession.userId
-            if (!userId.isNullOrBlank()) {
-                loadUserSocialContext(userId)
-            } else {
-                viewModelScope.launch {
-                    userRepository.searchUsers("").onSuccess { users ->
-                        val mapped = users.map { u ->
-                            FeedFriend(
-                                id = u.id,
-                                displayName = u.displayName,
-                                username = u.username,
-                                bio = u.bio,
-                                followersCount = u.followersCount,
-                                followingCount = u.followingCount,
-                                publishedRecipes = allRecipesCache.filter { it.authorId == u.id }
-                            )
-                        }
-                        _uiState.update { it.copy(friends = mapped) }
-                    }
-                }
+            if (_uiState.value.isGuest || userId.isNullOrBlank()) {
+                notifyGuestRestriction("ver a tua lista de amigos mútuos")
+                return
             }
+            loadUserSocialContext(userId)
         }
         _uiState.update { it.copy(isFriendsSheetOpen = open) }
     }
@@ -568,21 +638,22 @@ class FeedViewModel @Inject constructor(
         _uiState.update { it.copy(inspectedFriend = null) }
     }
 
-    // --- Partilha Direta de Receita com Outro Utilizador Registado ---
+    // --- Partilha Direta de Receita com Amigos Mútuos ---
     fun openShareDialog(item: FeedRecipeItem) {
         val userId = sessionManager.currentSession.userId
         if (_uiState.value.isGuest || userId.isNullOrBlank()) {
-            notifyGuestRestriction("partilhar receitas com outros utilizadores")
+            notifyGuestRestriction("partilhar receitas com amigos")
             return
         }
         viewModelScope.launch {
-            userRepository.searchUsers("", requesterId = userId).onSuccess { users ->
-                val recipients = users.filter { it.id != userId }.map { u ->
+            userRepository.getFriends(userId).onSuccess { mutualFriends ->
+                val recipients = mutualFriends.map { u ->
                     FeedFriend(
                         id = u.id,
                         displayName = u.displayName,
                         username = u.username,
                         bio = u.bio,
+                        avatarUrl = u.avatarUrl,
                         followersCount = u.followersCount,
                         followingCount = u.followingCount,
                         publishedRecipes = allRecipesCache.filter { it.authorId == u.id }

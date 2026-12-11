@@ -128,6 +128,8 @@ fun ProfileHeaderCard(
     user: UserProfileData,
     recipesCount: Int,
     friendsCount: Int,
+    isUploadingAvatar: Boolean = false,
+    onAvatarClick: () -> Unit = {},
     onEditClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -148,19 +150,72 @@ fun ProfileHeaderCard(
                     .padding(horizontal = 16.dp, vertical = 16.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Surface(
-                    modifier = Modifier.size(64.dp),
-                    shape = CircleShape,
-                    color = Color.White.copy(alpha = 0.22f),
-                    border = BorderStroke(2.dp, Color.White)
+                Box(
+                    modifier = Modifier
+                        .size(68.dp)
+                        .clickable(enabled = !isUploadingAvatar, onClick = onAvatarClick)
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Text(
-                            text = user.displayName.take(2).uppercase(),
-                            style = MaterialTheme.typography.headlineSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = Color.White
-                        )
+                    Surface(
+                        modifier = Modifier
+                            .size(64.dp)
+                            .align(Alignment.Center),
+                        shape = CircleShape,
+                        color = Color.White.copy(alpha = 0.22f),
+                        border = BorderStroke(2.dp, Color.White)
+                    ) {
+                        if (!user.avatarUrl.isNullOrBlank()) {
+                            AsyncImage(
+                                model = user.avatarUrl,
+                                contentDescription = "Foto de perfil de ${user.displayName}",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        } else {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = user.displayName.take(2).uppercase(),
+                                    style = MaterialTheme.typography.headlineSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White
+                                )
+                            }
+                        }
+                    }
+
+                    if (isUploadingAvatar) {
+                        Surface(
+                            modifier = Modifier
+                                .size(64.dp)
+                                .align(Alignment.Center),
+                            shape = CircleShape,
+                            color = Color.Black.copy(alpha = 0.45f)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(24.dp),
+                                    color = Color.White,
+                                    strokeWidth = 2.5.dp
+                                )
+                            }
+                        }
+                    } else {
+                        Surface(
+                            modifier = Modifier
+                                .size(24.dp)
+                                .align(Alignment.BottomEnd),
+                            shape = CircleShape,
+                            color = Color.White,
+                            border = BorderStroke(1.5.dp, Emerald)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Default.CameraAlt,
+                                    contentDescription = "Alterar foto de perfil",
+                                    tint = EmeraldDark,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                            }
+                        }
                     }
                 }
 
@@ -255,6 +310,8 @@ private fun ProfileStatCounter(value: String, label: String) {
 @Composable
 fun EditProfileBottomSheet(
     user: UserProfileData,
+    isUploadingAvatar: Boolean = false,
+    onChangePhotoClick: () -> Unit = {},
     onDismiss: () -> Unit,
     onSave: (String, String, String, List<String>) -> Unit
 ) {
@@ -284,6 +341,67 @@ fun EditProfileBottomSheet(
                 color = Emerald,
                 fontWeight = FontWeight.Bold
             )
+            Spacer(modifier = Modifier.height(14.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Surface(
+                    modifier = Modifier
+                        .size(64.dp)
+                        .clip(CircleShape)
+                        .clickable(enabled = !isUploadingAvatar, onClick = onChangePhotoClick),
+                    shape = CircleShape,
+                    color = Emerald.copy(alpha = 0.16f),
+                    border = BorderStroke(2.dp, Emerald)
+                ) {
+                    if (!user.avatarUrl.isNullOrBlank()) {
+                        AsyncImage(
+                            model = user.avatarUrl,
+                            contentDescription = "Foto de perfil",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                text = displayName.ifBlank { "CT" }.take(2).uppercase(),
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = EmeraldDark
+                            )
+                        }
+                    }
+                }
+
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Foto de Perfil",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = if (isUploadingAvatar) "A carregar foto..." else "Escolhe da galeria ou tira uma foto",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                OutlinedButton(
+                    enabled = !isUploadingAvatar,
+                    onClick = onChangePhotoClick,
+                    shape = RoundedCornerShape(50),
+                    border = BorderStroke(1.2.dp, Emerald),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Emerald)
+                ) {
+                    Icon(Icons.Default.CameraAlt, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Alterar")
+                }
+            }
+
             Spacer(modifier = Modifier.height(16.dp))
 
             OutlinedTextField(
@@ -662,13 +780,22 @@ fun FriendProfileModal(
                         color = Color.White.copy(alpha = 0.22f),
                         border = BorderStroke(1.5.dp, Color.White)
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Text(
-                                text = friend.displayName.take(2).uppercase(),
-                                style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White
+                        if (!friend.avatarUrl.isNullOrBlank()) {
+                            AsyncImage(
+                                model = friend.avatarUrl,
+                                contentDescription = "Foto de ${friend.displayName}",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
                             )
+                        } else {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = friend.displayName.take(2).uppercase(),
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White
+                                )
+                            }
                         }
                     }
                     Spacer(modifier = Modifier.width(12.dp))
@@ -868,7 +995,7 @@ fun ShareRecipeDialog(
                 if (preselectedFriend == null) {
                     if (friends.isEmpty()) {
                         Text(
-                            text = "Segue primeiro um chef no Feed para lhe poderes enviar receitas.",
+                            text = "Ainda não tens amigos mútuos. Quando alguém te seguir de volta, podes enviar-lhe receitas aqui.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -926,4 +1053,112 @@ fun ShareRecipeDialog(
             }
         }
     )
+}
+
+/**
+ * BottomSheet para escolher a origem da foto de perfil (Galeria, Câmara ou Remover).
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ProfilePhotoPickerBottomSheet(
+    hasCurrentPhoto: Boolean,
+    onPickFromGallery: () -> Unit,
+    onTakePhoto: () -> Unit,
+    onRemovePhoto: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        containerColor = MaterialTheme.colorScheme.surface
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(
+                text = "Foto de Perfil",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                text = "Personaliza o teu perfil com uma fotografia.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            Spacer(modifier = Modifier.height(4.dp))
+
+            Surface(
+                onClick = onPickFromGallery,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Default.PhotoLibrary, contentDescription = null, tint = Emerald)
+                    Spacer(modifier = Modifier.width(14.dp))
+                    Text(
+                        text = "Escolher da Galeria",
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+
+            Surface(
+                onClick = onTakePhoto,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Default.CameraAlt, contentDescription = null, tint = Emerald)
+                    Spacer(modifier = Modifier.width(14.dp))
+                    Text(
+                        text = "Tirar Fotografia",
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+
+            if (hasCurrentPhoto) {
+                Surface(
+                    onClick = onRemovePhoto,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            Icons.Default.DeleteOutline,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.error
+                        )
+                        Spacer(modifier = Modifier.width(14.dp))
+                        Text(
+                            text = "Remover Foto Atual",
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                }
+            }
+        }
+    }
 }

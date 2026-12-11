@@ -936,13 +936,22 @@ fun SearchUserCard(
                 color = Color.White.copy(alpha = 0.22f),
                 border = BorderStroke(1.5.dp, Color.White.copy(alpha = 0.75f))
             ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Text(
-                        text = user.displayName.take(2).uppercase(),
-                        style = MaterialTheme.typography.titleMedium,
-                        color = Color.White,
-                        fontWeight = FontWeight.Bold
+                if (!user.avatarUrl.isNullOrBlank()) {
+                    AsyncImage(
+                        model = user.avatarUrl,
+                        contentDescription = "Foto de ${user.displayName}",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
                     )
+                } else {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(
+                            text = user.displayName.take(2).uppercase(),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
                 }
             }
 
@@ -1186,12 +1195,21 @@ fun SearchedUserDetailSheet(
                         color = Color.White.copy(alpha = 0.22f),
                         border = BorderStroke(1.5.dp, Color.White)
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Text(
-                                text = user.displayName.take(2).uppercase(),
-                                color = Color.White,
-                                fontWeight = FontWeight.Bold
+                        if (!user.avatarUrl.isNullOrBlank()) {
+                            AsyncImage(
+                                model = user.avatarUrl,
+                                contentDescription = "Foto de ${user.displayName}",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
                             )
+                        } else {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = user.displayName.take(2).uppercase(),
+                                    color = Color.White,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
                         }
                     }
                     Spacer(modifier = Modifier.width(12.dp))

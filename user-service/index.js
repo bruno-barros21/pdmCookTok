@@ -156,7 +156,7 @@ app.get('/api/users', async (req, res) => {
       const pattern = `%${q}%`;
       const result = await pool.query(
         `SELECT * FROM users
-         WHERE username ILIKE $1 OR display_name ILIKE $1 OR bio ILIKE $1
+         WHERE username ILIKE $1 OR display_name ILIKE $1
          ORDER BY followers_count DESC, display_name ASC`,
         [pattern]
       );
@@ -224,7 +224,9 @@ app.put('/api/users/:id', async (req, res) => {
       ? String(req.body.username).trim().replace(/^@/, '').toLowerCase()
       : current.username;
     const bio = req.body.bio !== undefined ? String(req.body.bio).trim() : current.bio;
-    const avatarUrl = req.body.avatarUrl !== undefined ? req.body.avatarUrl : current.avatar_url;
+    const avatarUrl = req.body.avatarUrl !== undefined
+      ? (req.body.avatarUrl ? String(req.body.avatarUrl).trim() : null)
+      : current.avatar_url;
     const preferredCategories = Array.isArray(req.body.preferredCategories)
       ? req.body.preferredCategories
       : current.preferred_categories;
@@ -257,8 +259,24 @@ app.put('/api/users/:id', async (req, res) => {
   }
 });
 
-// 6. GET /api/users/:id/friends (Utilizadores seguidos por :id)
+// 6. GET /api/users/:id/friends (APENAS amigos mútuos: :id segue o utilizador E o utilizador segue :id)
 app.get('/api/users/:id/friends', async (req, res) => {
+  try {
+    const query = `
+      SELECT u.* FROM users u
+      INNER JOIN user_follows uf_out ON u.id = uf_out.followed_id AND uf_out.follower_id = $1
+      INNER JOIN user_follows uf_in  ON u.id = uf_in.follower_id  AND uf_in.followed_id = $1
+      ORDER BY uf_out.created_at DESC
+    `;
+    const { rows } = await pool.query(query, [req.params.id]);
+    res.json(rows.map((r) => mapUserRow(r, true)));
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// 6b. GET /api/users/:id/following (Todos os utilizadores que :id segue, mesmo unilateralmente)
+app.get('/api/users/:id/following', async (req, res) => {
   try {
     const query = `
       SELECT u.* FROM users u

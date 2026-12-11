@@ -156,7 +156,7 @@ fun FeedScreen(
                         onToggleLike = { viewModel.toggleLike(item.recipe.id) },
                         onOpenComments = { viewModel.openCommentsSheet(item) },
                         onOpenRating = { viewModel.openRatingDialog(item) },
-                        onToggleFavorite = { viewModel.toggleFavorite(item.recipe.id) },
+                        onToggleFavorite = { viewModel.openSaveSheet(item) },
                         onOpenRecipeDetails = { viewModel.openRecipeDetails(item) },
                         onOpenShare = { viewModel.openShareDialog(item) }
                     )
@@ -343,6 +343,17 @@ fun FeedScreen(
             friends = state.friends,
             onConfirmShare = { friend -> viewModel.confirmShareWithFriend(item, friend) },
             onDismiss = { viewModel.closeShareDialog() }
+        )
+    }
+
+    state.selectedRecipeForSave?.let { item ->
+        SaveRecipeBottomSheet(
+            item = item,
+            customLists = state.customFavoriteLists,
+            onToggleGeneralFavorite = { viewModel.toggleGeneralFavorite(item.recipe.id) },
+            onToggleCustomList = { listId -> viewModel.toggleRecipeInCustomList(item.recipe.id, listId) },
+            onCreateListAndSave = { listName -> viewModel.createListAndSaveRecipe(listName, item.recipe.id) },
+            onDismiss = { viewModel.closeSaveSheet() }
         )
     }
 }

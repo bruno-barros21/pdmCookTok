@@ -1,5 +1,6 @@
 package com.example.feed
 
+import com.example.model.FavoriteList
 import com.example.model.Recipe
 import java.util.UUID
 
@@ -23,6 +24,7 @@ data class FeedFriend(
     val displayName: String,
     val username: String,
     val bio: String,
+    val avatarUrl: String? = null,
     val followersCount: Int,
     val followingCount: Int,
     val publishedRecipes: List<Recipe> = emptyList()
@@ -81,6 +83,8 @@ data class FeedUiState(
     val isLoadingComments: Boolean = false,
     val selectedRecipeForRating: FeedRecipeItem? = null,
     val selectedRecipeForShare: FeedRecipeItem? = null,
+    val selectedRecipeForSave: FeedRecipeItem? = null,
+    val customFavoriteLists: List<FavoriteList> = emptyList(),
     val userMessage: String? = null
 )
 

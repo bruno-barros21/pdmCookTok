@@ -41,6 +41,7 @@ data class SearchableUser(
     val displayName: String,
     val username: String,
     val bio: String,
+    val avatarUrl: String? = null,
     val followersCount: Int,
     val publishedRecipes: List<Recipe> = emptyList()
 )
@@ -77,12 +78,8 @@ data class SearchUiState(
     val query: String = "",
     /** Indica se a caixa de pesquisa está ativa/focada */
     val isSearchActive: Boolean = false,
-    /** Histórico de pesquisas recentes */
-    val recentSearches: List<RecentSearchItem> = listOf(
-        RecentSearchItem("Lasanha", SearchTarget.RECIPES),
-        RecentSearchItem("Frango", SearchTarget.RECIPES),
-        RecentSearchItem("mariana_cooks", SearchTarget.USERS)
-    ),
+    /** Histórico de pesquisas recentes (vazio até o utilizador efetuar uma pesquisa) */
+    val recentSearches: List<RecentSearchItem> = emptyList(),
     /** Catálogo completo de ingredientes disponíveis para tick box no Inventário */
     val availableIngredients: List<String> = defaultPantryIngredients(),
     /** Ingredientes marcados no Inventário (todos têm de existir na receita) */
@@ -101,7 +98,17 @@ data class SearchUiState(
     val selectedRecipeForDetail: SearchRecipeItem? = null,
     /** Utilizador aberto no modal ao clicar num resultado de utilizador */
     val selectedUserForDetail: SearchableUser? = null
-)
+) {
+    /** Só apresenta receitas quando existe pelo menos 1 critério ativo: título/texto, inventário ou filtros. */
+    val hasActiveRecipeCriteria: Boolean
+        get() = query.isNotBlank() ||
+            selectedInventoryIngredients.isNotEmpty() ||
+            filters.activeCount > 0
+
+    /** Só pesquisa utilizadores quando existe texto escrito no nome ou @username. */
+    val hasActiveUserQuery: Boolean
+        get() = query.isNotBlank()
+}
 
 fun defaultPantryIngredients(): List<String> = listOf(
     "Frango",
