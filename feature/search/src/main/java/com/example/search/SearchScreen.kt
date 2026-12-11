@@ -27,7 +27,8 @@ fun SearchScreen(
     viewModel: SearchViewModel = hiltViewModel(),
     openInventoryOnStart: Boolean = false,
     onInventoryStartConsumed: () -> Unit = {},
-    onOpenRecipeInFeed: (String) -> Unit = {}
+    onOpenRecipeInFeed: (String) -> Unit = {},
+    onOpenUserProfile: (String) -> Unit = {}
 ) {
     val state by viewModel.uiState.collectAsState()
 
@@ -215,7 +216,7 @@ fun SearchScreen(
                         items(state.userResults, key = { it.id }) { user ->
                             SearchUserCard(
                                 user = user,
-                                onClick = { viewModel.openUserDetail(user) }
+                                onClick = { onOpenUserProfile(user.id) }
                             )
                         }
                     }
@@ -249,18 +250,15 @@ fun SearchScreen(
         SearchedRecipeDetailSheet(
             item = recipeItem,
             selectedInventory = state.selectedInventoryIngredients,
+            onOpenAuthorProfile = {
+                viewModel.closeRecipeDetail()
+                onOpenUserProfile(recipeItem.recipe.authorId)
+            },
             onOpenInFeed = {
                 viewModel.closeRecipeDetail()
                 onOpenRecipeInFeed(recipeItem.recipe.id)
             },
             onDismiss = { viewModel.closeRecipeDetail() }
-        )
-    }
-
-    state.selectedUserForDetail?.let { user ->
-        SearchedUserDetailSheet(
-            user = user,
-            onDismiss = { viewModel.closeUserDetail() }
         )
     }
 }

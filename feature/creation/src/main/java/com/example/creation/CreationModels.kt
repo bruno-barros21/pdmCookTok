@@ -30,11 +30,52 @@ data class SelectedMedia(
     val source: MediaSource
 )
 
+data class IngredientUnitOption(
+    val value: String,
+    val label: String
+)
+
+val defaultIngredientUnits = listOf(
+    IngredientUnitOption("", "Sem unidade"),
+    IngredientUnitOption("g", "g (gramas)"),
+    IngredientUnitOption("kg", "kg (quilos)"),
+    IngredientUnitOption("ml", "ml (mililitros)"),
+    IngredientUnitOption("L", "L (litros)"),
+    IngredientUnitOption("un", "un (unidades)"),
+    IngredientUnitOption("dentes", "dentes"),
+    IngredientUnitOption("c. sopa", "c. sopa"),
+    IngredientUnitOption("c. chá", "c. chá"),
+    IngredientUnitOption("chávena", "chávena"),
+    IngredientUnitOption("q.b.", "q.b.")
+)
+
+val defaultQuantityFractions = listOf("1/4", "1/3", "1/2", "2/3", "3/4")
+
 data class DraftIngredient(
     val id: String = UUID.randomUUID().toString(),
     val name: String = "",
-    val quantity: String = ""
-)
+    val detail: String = "",
+    val quantity: String = "",
+    val unit: String = ""
+) {
+    /** Nome persistido na receita (compatível com o filtro de Inventário da Pesquisa). */
+    fun formattedName(): String {
+        val base = name.trim()
+        val extra = detail.trim()
+        return if (extra.isNotBlank() && base.isNotBlank()) "$base ($extra)" else base
+    }
+
+    /** Pré-visualização legível no formulário de criação (ex: "1/2 Alho" ou "200 ml • Natas (Mimosa)"). */
+    fun formattedPreview(): String {
+        val label = formattedName()
+        val qtyPart = listOf(quantity.trim(), unit.trim()).filter { it.isNotBlank() }.joinToString(" ")
+        return when {
+            qtyPart.isNotBlank() && label.isNotBlank() -> "$qtyPart • $label"
+            label.isNotBlank() -> label
+            else -> qtyPart
+        }
+    }
+}
 
 data class DraftPreparationStep(
     val id: String = UUID.randomUUID().toString(),
@@ -84,8 +125,12 @@ data class CreationUiState(
     val servingsInput: String = "2",
     val difficulty: RecipeDifficultyOption = RecipeDifficultyOption.MEDIUM,
     val ingredients: List<DraftIngredient> = listOf(
-        DraftIngredient(name = "", quantity = "")
+        DraftIngredient()
     ),
+    /** Catálogo partilhado de ingredientes do Inventário (para seleção ou autocomplete) */
+    val availableInventoryIngredients: List<String> = defaultCreationInventoryIngredients(),
+    /** ID da linha de ingrediente cujo seletor de Inventário está aberto */
+    val activeIngredientPickerRowId: String? = null,
     val preparationSteps: List<DraftPreparationStep> = listOf(
         DraftPreparationStep(instruction = "")
     ),
@@ -106,4 +151,36 @@ val defaultCreationCategories = listOf(
     "Rápidas & Snacks",
     "Sobremesas",
     "Vegetariano"
+)
+
+fun defaultCreationInventoryIngredients(): List<String> = listOf(
+    "Alho",
+    "Arroz",
+    "Atum",
+    "Azeite",
+    "Açúcar",
+    "Bacalhau",
+    "Bacon",
+    "Batata",
+    "Carne Picada",
+    "Cebola",
+    "Chocolate",
+    "Coentros",
+    "Cogumelos",
+    "Espinafres",
+    "Farinha",
+    "Fiambre",
+    "Frango",
+    "Leite",
+    "Limão",
+    "Manteiga",
+    "Massa",
+    "Natas",
+    "Ovo",
+    "Pimenta",
+    "Queijo",
+    "Sal",
+    "Salmão",
+    "Salsa",
+    "Tomate"
 )

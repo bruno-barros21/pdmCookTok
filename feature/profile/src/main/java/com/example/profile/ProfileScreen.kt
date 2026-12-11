@@ -46,7 +46,8 @@ private val ProfileEmerald = Color(0xFF1E8E52)
 fun ProfileScreen(
     viewModel: ProfileViewModel = hiltViewModel(),
     onNavigateToAuth: () -> Unit = {},
-    onOpenRecipeInFeed: (String) -> Unit = {}
+    onOpenRecipeInFeed: (String) -> Unit = {},
+    onOpenUserProfile: (String) -> Unit = {}
 ) {
     val state by viewModel.uiState.collectAsState()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -95,6 +96,12 @@ fun ProfileScreen(
         state.userMessage?.let { msg ->
             snackbarHostState.showSnackbar(msg)
             viewModel.clearUserMessage()
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        if (!state.isGuest) {
+            viewModel.refreshProfileBundle()
         }
     }
 
@@ -356,7 +363,7 @@ fun ProfileScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(16.dp))
-                                    .clickable { viewModel.openFriendProfile(friend) },
+                                    .clickable { onOpenUserProfile(friend.id) },
                                 shape = RoundedCornerShape(16.dp),
                                 color = ProfileEmerald
                             ) {
@@ -406,7 +413,7 @@ fun ProfileScreen(
                                         )
                                     }
 
-                                    IconButton(onClick = { viewModel.openFriendProfile(friend) }) {
+                                    IconButton(onClick = { onOpenUserProfile(friend.id) }) {
                                         Icon(
                                             imageVector = Icons.Default.Visibility,
                                             contentDescription = "Ver Perfil do Colega",
@@ -468,7 +475,12 @@ fun ProfileScreen(
                                         Text(
                                             text = if (isSentByMe) "Enviado por ti" else "De @${msg.senderUsername}",
                                             style = MaterialTheme.typography.labelLarge,
-                                            fontWeight = FontWeight.Bold
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = if (!isSentByMe) {
+                                                Modifier
+                                                    .clip(RoundedCornerShape(6.dp))
+                                                    .clickable { onOpenUserProfile(msg.senderId) }
+                                            } else Modifier
                                         )
                                     }
                                     if (!msg.recipeTitle.isNullOrBlank()) {
@@ -477,7 +489,12 @@ fun ProfileScreen(
                                             text = "Receita partilhada: ${msg.recipeTitle}",
                                             style = MaterialTheme.typography.titleSmall,
                                             color = ProfileEmerald,
-                                            fontWeight = FontWeight.SemiBold
+                                            fontWeight = FontWeight.SemiBold,
+                                            modifier = if (!msg.recipeId.isNullOrBlank()) {
+                                                Modifier
+                                                    .clip(RoundedCornerShape(6.dp))
+                                                    .clickable { onOpenRecipeInFeed(msg.recipeId!!) }
+                                            } else Modifier
                                         )
                                     }
                                     if (msg.text.isNotBlank()) {

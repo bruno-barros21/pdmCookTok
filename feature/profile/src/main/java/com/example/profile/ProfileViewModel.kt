@@ -45,14 +45,16 @@ class ProfileViewModel @Inject constructor(
                     }
                 } else {
                     val userId = session.userId!!
+                    val switchedUser = _uiState.value.user.id.isNotBlank() && _uiState.value.user.id != userId
                     _uiState.update { state ->
                         state.copy(
                             isGuest = false,
+                            stats = if (switchedUser) CreatorStats() else state.stats,
                             user = state.user.copy(
                                 id = userId,
                                 username = session.username ?: state.user.username,
                                 displayName = session.displayName ?: state.user.displayName,
-                                avatarUrl = session.avatarUrl ?: state.user.avatarUrl,
+                                avatarUrl = if (switchedUser) session.avatarUrl else (session.avatarUrl ?: state.user.avatarUrl),
                                 preferredCategories = session.preferredCategories
                             )
                         )
@@ -97,10 +99,16 @@ class ProfileViewModel @Inject constructor(
         val listRecipeIds = _uiState.value.customFavoriteLists.flatMap { it.recipeIds }.toSet()
         val favorites = allRecipes.filter { it.isFavorite || it.id in listRecipeIds }
 
+        val localViews = mine.sumOf { it.viewsCount }
         _uiState.update { state ->
             state.copy(
                 createdRecipes = mine,
                 allFavoriteRecipes = favorites,
+                stats = if (localViews > state.stats.totalViews) {
+                    state.stats.copy(totalViews = localViews)
+                } else {
+                    state.stats
+                },
                 friends = state.friends.map { f ->
                     f.copy(publishedRecipes = allRecipes.filter { it.authorId == f.id })
                 }
@@ -150,17 +158,28 @@ class ProfileViewModel @Inject constructor(
 
             socialRepository.refreshFavoriteLists(userId)
 
-            val myRecipeIds = allRecipesCache.filter { it.authorId == userId }.map { it.id }
+            val myRecipes = allRecipesCache.filter { it.authorId == userId }
+            val myRecipeIds = myRecipes.map { it.id }
+            val localTotalViews = myRecipes.sumOf { it.viewsCount }
             socialRepository.getCreatorStats(userId, fallbackRecipeIds = myRecipeIds).onSuccess { stats ->
                 _uiState.update {
                     it.copy(
                         stats = CreatorStats(
-                            totalViews = stats.totalViews,
+                            totalViews = maxOf(stats.totalViews, localTotalViews),
                             totalLikes = stats.totalLikes,
                             totalComments = stats.totalComments,
                             averageRating = stats.averageRating,
                             degraded = stats.degraded,
                             ratingHistogram = (0..5).associateWith { star -> stats.ratingsHistogram[star] ?: 0 }
+                        )
+                    )
+                }
+            }.onFailure {
+                _uiState.update {
+                    it.copy(
+                        stats = it.stats.copy(
+                            totalViews = maxOf(it.stats.totalViews, localTotalViews),
+                            degraded = true
                         )
                     )
                 }

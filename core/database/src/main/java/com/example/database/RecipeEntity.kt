@@ -87,7 +87,13 @@ fun Recipe.toEntity(): RecipeEntity = RecipeEntity(
     authorUsername = authorUsername.ifBlank { authorId },
     videoUrl = videoUrl,
     photoUrl = photoUrl,
-    ingredientsSerialized = ingredients.joinToString(";") { "${it.id}|${it.name}|${it.quantity}|${it.unit}" },
+    ingredientsSerialized = ingredients.joinToString(";") { ing ->
+        val safeId = ing.id.replace("|", "").replace(";", "")
+        val safeName = ing.name.replace("|", "/").replace(";", ",")
+        val safeQty = ing.quantity.replace("|", "/").replace(";", ",")
+        val safeUnit = ing.unit.replace("|", "/").replace(";", ",")
+        "$safeId|$safeName|$safeQty|$safeUnit"
+    },
     stepsSerialized = steps.joinToString("||"),
     durationMinutes = durationMinutes,
     portions = portions,

@@ -100,6 +100,7 @@ fun CookTokFeedPage(
     onToggleFavorite: () -> Unit,
     onOpenRecipeDetails: () -> Unit,
     onOpenShare: () -> Unit,
+    onOpenAuthorProfile: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -437,8 +438,14 @@ fun CookTokFeedPage(
                 )
             }
 
-            // Autor (@username + visualizações)
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            // Autor (@username + visualizações) — clicável para abrir a página pública do utilizador
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable(onClick = onOpenAuthorProfile)
+                    .padding(end = 6.dp, top = 2.dp, bottom = 2.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Surface(
                     modifier = Modifier.size(34.dp),
                     shape = CircleShape,
@@ -599,6 +606,7 @@ private fun FeedActionButton(
 @Composable
 fun RecipeDetailsBottomSheet(
     item: FeedRecipeItem,
+    onOpenAuthorProfile: () -> Unit = {},
     onOpenRating: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
@@ -645,7 +653,11 @@ fun RecipeDetailsBottomSheet(
                             text = "@${item.authorUsername}",
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.SemiBold,
-                            color = FeedEmerald
+                            color = FeedEmerald,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable(onClick = onOpenAuthorProfile)
+                                .padding(vertical = 2.dp)
                         )
                         Text("•", color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text(

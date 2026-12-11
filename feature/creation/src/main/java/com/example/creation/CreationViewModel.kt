@@ -30,6 +30,20 @@ class CreationViewModel @Inject constructor(
                 _uiState.update { it.copy(isGuest = session.isGuest) }
             }
         }
+        viewModelScope.launch {
+            recipeRepository.observeFeed().collect { recipes ->
+                val dynamicIngredients = recipes
+                    .flatMap { it.ingredients }
+                    .map { it.name.substringBefore(" (").trim().replaceFirstChar { c -> c.uppercase() } }
+                    .filter { it.isNotBlank() }
+
+                val mergedCatalog = (defaultCreationInventoryIngredients() + dynamicIngredients)
+                    .distinctBy { it.lowercase() }
+                    .sorted()
+
+                _uiState.update { it.copy(availableInventoryIngredients = mergedCatalog) }
+            }
+        }
     }
 
     // --- Seletor de Média (Galeria vs. Câmara para Foto e Vídeo Curto) ---
@@ -132,20 +146,56 @@ class CreationViewModel @Inject constructor(
         _uiState.update { it.copy(difficulty = difficulty) }
     }
 
-    // --- Ingredientes Dinâmicos ---
+    // --- Ingredientes Dinâmicos (Inventário + Livre + Especificação + Quantidade/Unidade) ---
     fun addIngredientRow() {
         _uiState.update { state ->
             state.copy(ingredients = state.ingredients + DraftIngredient())
         }
     }
 
-    fun updateIngredient(id: String, name: String? = null, quantity: String? = null) {
+    fun openIngredientPicker(rowId: String) {
+        _uiState.update { it.copy(activeIngredientPickerRowId = rowId) }
+    }
+
+    fun closeIngredientPicker() {
+        _uiState.update { it.copy(activeIngredientPickerRowId = null) }
+    }
+
+    fun selectInventoryIngredient(rowId: String, ingredientName: String) {
+        val clean = ingredientName.trim().replaceFirstChar { it.uppercase() }
+        if (clean.isBlank()) return
+        _uiState.update { state ->
+            val updated = state.ingredients.map { item ->
+                if (item.id == rowId) item.copy(name = clean) else item
+            }
+            val updatedCatalog = if (state.availableInventoryIngredients.none { it.equals(clean, ignoreCase = true) }) {
+                (state.availableInventoryIngredients + clean).sorted()
+            } else {
+                state.availableInventoryIngredients
+            }
+            state.copy(
+                ingredients = updated,
+                availableInventoryIngredients = updatedCatalog,
+                activeIngredientPickerRowId = null
+            )
+        }
+    }
+
+    fun updateIngredient(
+        id: String,
+        name: String? = null,
+        detail: String? = null,
+        quantity: String? = null,
+        unit: String? = null
+    ) {
         _uiState.update { state ->
             val updated = state.ingredients.map { item ->
                 if (item.id == id) {
                     item.copy(
                         name = name ?: item.name,
-                        quantity = quantity ?: item.quantity
+                        detail = detail ?: item.detail,
+                        quantity = quantity ?: item.quantity,
+                        unit = unit ?: item.unit
                     )
                 } else {
                     item
@@ -250,7 +300,12 @@ class CreationViewModel @Inject constructor(
                 videoUrl = if (payload.media.type == MediaType.VIDEO) resolvedMediaUrl else null,
                 photoUrl = if (payload.media.type == MediaType.PHOTO) resolvedMediaUrl else null,
                 ingredients = payload.ingredients.map {
-                    Ingredient(id = it.id, name = it.name.trim(), quantity = it.quantity.trim())
+                    Ingredient(
+                        id = it.id,
+                        name = it.formattedName(),
+                        quantity = it.quantity.trim(),
+                        unit = it.unit.trim()
+                    )
                 },
                 steps = payload.preparationSteps.map { it.instruction.trim() },
                 durationMinutes = payload.prepTimeMinutes,

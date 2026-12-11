@@ -67,6 +67,7 @@ data class FeedFilterState(
 
 data class FeedUiState(
     val isGuest: Boolean = true,
+    val currentUserId: String? = null,
     val currentUsername: String? = null,
     val isLoading: Boolean = false,
     val isOfflineFallback: Boolean = false,

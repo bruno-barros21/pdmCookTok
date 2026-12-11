@@ -11,6 +11,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -32,7 +33,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -571,7 +574,8 @@ fun RecipeDetailsFormSection(
     onServingsChange: (String) -> Unit,
     onDifficultySelected: (RecipeDifficultyOption) -> Unit,
     onAddIngredient: () -> Unit,
-    onUpdateIngredient: (String, String?, String?) -> Unit,
+    onOpenIngredientPicker: (String) -> Unit,
+    onUpdateIngredient: (String, String?, String?, String?, String?) -> Unit,
     onRemoveIngredient: (String) -> Unit,
     onAddStep: () -> Unit,
     onUpdateStep: (String, String) -> Unit,
@@ -742,40 +746,18 @@ fun RecipeDetailsFormSection(
 
         state.ingredients.forEachIndexed { index, item ->
             key(item.id) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    OutlinedTextField(
-                        value = item.name,
-                        onValueChange = { onUpdateIngredient(item.id, it, null) },
-                        label = { Text("Ingrediente ${index + 1}") },
-                        shape = fieldShape,
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
-                        modifier = Modifier.weight(1.4f)
-                    )
-                    OutlinedTextField(
-                        value = item.quantity,
-                        onValueChange = { onUpdateIngredient(item.id, null, it) },
-                        label = { Text("Qtd.") },
-                        placeholder = { Text("200g") },
-                        shape = fieldShape,
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
-                        modifier = Modifier.weight(0.9f)
-                    )
-                    if (state.ingredients.size > 1) {
-                        IconButton(onClick = { onRemoveIngredient(item.id) }) {
-                            Icon(
-                                imageVector = Icons.Default.RemoveCircleOutline,
-                                contentDescription = "Remover ingrediente",
-                                tint = MaterialTheme.colorScheme.error
-                            )
-                        }
-                    }
-                }
+                IngredientDraftCard(
+                    index = index,
+                    item = item,
+                    availableInventoryIngredients = state.availableInventoryIngredients,
+                    canRemove = state.ingredients.size > 1,
+                    onOpenInventoryPicker = { onOpenIngredientPicker(item.id) },
+                    onNameChange = { onUpdateIngredient(item.id, it, null, null, null) },
+                    onDetailChange = { onUpdateIngredient(item.id, null, it, null, null) },
+                    onQuantityChange = { onUpdateIngredient(item.id, null, null, it, null) },
+                    onUnitChange = { onUpdateIngredient(item.id, null, null, null, it) },
+                    onRemove = { onRemoveIngredient(item.id) }
+                )
             }
         }
 
@@ -824,6 +806,432 @@ fun RecipeDetailsFormSection(
                                 contentDescription = "Remover passo",
                                 tint = MaterialTheme.colorScheme.error
                             )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Cartão estruturado para cada ingrediente da receita:
+ * - Seleção rápida a partir do catálogo de Inventário ou escrita livre à mão;
+ * - Campo opcional de especificação (marca, corte, variedade);
+ * - Quantidade livre ou por frações rápidas (1/4, 1/3, 1/2, 2/3, 3/4);
+ * - Unidade selecionável (g, kg, ml, L, un, dentes, c. sopa, etc.) ou escrita à mão.
+ */
+@Composable
+private fun IngredientDraftCard(
+    index: Int,
+    item: DraftIngredient,
+    availableInventoryIngredients: List<String>,
+    canRemove: Boolean,
+    onOpenInventoryPicker: () -> Unit,
+    onNameChange: (String) -> Unit,
+    onDetailChange: (String) -> Unit,
+    onQuantityChange: (String) -> Unit,
+    onUnitChange: (String) -> Unit,
+    onRemove: () -> Unit
+) {
+    val fieldShape = RoundedCornerShape(12.dp)
+    var unitMenuExpanded by remember { mutableStateOf(false) }
+
+    val inlineSuggestions = remember(item.name, availableInventoryIngredients) {
+        val q = item.name.trim()
+        if (q.length < 1) {
+            emptyList()
+        } else {
+            availableInventoryIngredients
+                .filter { it.contains(q, ignoreCase = true) && !it.equals(q, ignoreCase = true) }
+                .take(6)
+        }
+    }
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.32f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            // Cabeçalho do ingrediente + botão rápido "Inventário"
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Ingrediente ${index + 1}",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = FormEmerald
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Surface(
+                        onClick = onOpenInventoryPicker,
+                        shape = RoundedCornerShape(50),
+                        color = FormEmerald.copy(alpha = 0.12f),
+                        border = BorderStroke(1.dp, FormEmerald.copy(alpha = 0.65f))
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Checklist,
+                                contentDescription = null,
+                                tint = FormEmerald,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Text(
+                                text = "Inventário",
+                                color = FormEmerald,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                    if (canRemove) {
+                        IconButton(
+                            onClick = onRemove,
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.RemoveCircleOutline,
+                                contentDescription = "Remover ingrediente",
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 1. Ingrediente (Inventário ou escrito à mão)
+            OutlinedTextField(
+                value = item.name,
+                onValueChange = onNameChange,
+                label = { Text("Ingrediente *") },
+                placeholder = { Text("Escolhe do Inventário ou escreve à mão") },
+                shape = fieldShape,
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            // Sugestões inline do Inventário enquanto escreve
+            if (inlineSuggestions.isNotEmpty()) {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(inlineSuggestions) { suggestion ->
+                        AssistChip(
+                            onClick = { onNameChange(suggestion) },
+                            shape = RoundedCornerShape(50),
+                            label = {
+                                Text(
+                                    text = suggestion,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = FormEmerald
+                                )
+                            },
+                            border = BorderStroke(1.dp, FormEmerald.copy(alpha = 0.5f))
+                        )
+                    }
+                }
+            }
+
+            // 2. Especificação opcional (marca, corte, variedade)
+            OutlinedTextField(
+                value = item.detail,
+                onValueChange = onDetailChange,
+                label = { Text("Especificação / Marca (opcional)") },
+                placeholder = { Text("Ex: Mimosa, virgem extra, picado...") },
+                shape = fieldShape,
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            // 3. Quantidade + Unidade (seleção ou escrita livre à mão)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.Top
+            ) {
+                OutlinedTextField(
+                    value = item.quantity,
+                    onValueChange = onQuantityChange,
+                    label = { Text("Quantidade") },
+                    placeholder = { Text("200, 1/2...") },
+                    shape = fieldShape,
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                    modifier = Modifier.weight(0.95f)
+                )
+
+                Box(modifier = Modifier.weight(1.15f)) {
+                    OutlinedTextField(
+                        value = item.unit,
+                        onValueChange = onUnitChange,
+                        label = { Text("Unidade") },
+                        placeholder = { Text("g, ml, un...") },
+                        shape = fieldShape,
+                        singleLine = true,
+                        trailingIcon = {
+                            IconButton(onClick = { unitMenuExpanded = true }) {
+                                Icon(
+                                    imageVector = Icons.Default.ArrowDropDown,
+                                    contentDescription = "Escolher unidade",
+                                    tint = FormEmerald
+                                )
+                            }
+                        },
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    DropdownMenu(
+                        expanded = unitMenuExpanded,
+                        onDismissRequest = { unitMenuExpanded = false }
+                    ) {
+                        defaultIngredientUnits.forEach { option ->
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = option.label,
+                                        fontWeight = if (item.unit.equals(option.value, ignoreCase = true)) {
+                                            FontWeight.Bold
+                                        } else {
+                                            FontWeight.Normal
+                                        },
+                                        color = if (item.unit.equals(option.value, ignoreCase = true)) {
+                                            FormEmerald
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurface
+                                        }
+                                    )
+                                },
+                                onClick = {
+                                    onUnitChange(option.value)
+                                    unitMenuExpanded = false
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 4. Atalhos rápidos de frações (1/4, 1/3, 1/2, 2/3, 3/4)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = "Frações:",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    items(defaultQuantityFractions) { fraction ->
+                        val selected = item.quantity.trim() == fraction
+                        Surface(
+                            onClick = {
+                                onQuantityChange(if (selected) "" else fraction)
+                            },
+                            shape = RoundedCornerShape(50),
+                            color = if (selected) FormEmerald else MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(
+                                width = 1.dp,
+                                color = if (selected) FormEmerald else MaterialTheme.colorScheme.outline
+                            )
+                        ) {
+                            Text(
+                                text = fraction,
+                                color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
+                                fontSize = 12.sp,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 5. Pré-visualização final do ingrediente
+            val preview = item.formattedPreview()
+            if (preview.isNotBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = FormEmerald.copy(alpha = 0.11f)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Check,
+                            contentDescription = null,
+                            tint = FormEmerald,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = preview,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = FormEmerald,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * BottomSheet pesquisável para escolher um ingrediente a partir do catálogo do Inventário
+ * (ou criar um ingrediente personalizado na hora).
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun InventoryIngredientPickerSheet(
+    availableIngredients: List<String>,
+    currentSelectedName: String,
+    onSelectIngredient: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var searchQuery by remember { mutableStateOf("") }
+    val filtered = remember(searchQuery, availableIngredients) {
+        val q = searchQuery.trim()
+        if (q.isBlank()) availableIngredients
+        else availableIngredients.filter { it.contains(q, ignoreCase = true) }
+    }
+    val cleanQuery = searchQuery.trim()
+    val hasExactMatch = availableIngredients.any { it.equals(cleanQuery, ignoreCase = true) }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        containerColor = MaterialTheme.colorScheme.surface
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .imePadding()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(
+                text = "Escolher do Inventário",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                text = "Seleciona um ingrediente do inventário (compatível com os filtros de pesquisa) ou escreve um novo.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = { searchQuery = it },
+                placeholder = { Text("Filtrar ou escrever novo ingrediente...") },
+                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = FormEmerald) },
+                trailingIcon = {
+                    if (searchQuery.isNotEmpty()) {
+                        IconButton(onClick = { searchQuery = "" }) {
+                            Icon(Icons.Default.Close, contentDescription = "Limpar")
+                        }
+                    }
+                },
+                shape = RoundedCornerShape(14.dp),
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            if (cleanQuery.isNotBlank() && !hasExactMatch) {
+                Surface(
+                    onClick = { onSelectIngredient(cleanQuery) },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    color = FormEmerald.copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, FormEmerald)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = null, tint = FormEmerald)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Usar ingrediente personalizado: \"$cleanQuery\"",
+                            color = FormEmerald,
+                            fontWeight = FontWeight.Bold,
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
+                }
+            }
+
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 320.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(filtered.chunked(2)) { rowItems ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        rowItems.forEach { ing ->
+                            val selected = currentSelectedName.equals(ing, ignoreCase = true)
+                            Surface(
+                                onClick = { onSelectIngredient(ing) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(42.dp),
+                                shape = RoundedCornerShape(50),
+                                color = if (selected) FormEmerald else MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(
+                                    width = 1.3.dp,
+                                    color = if (selected) FormEmerald else FormEmerald.copy(alpha = 0.55f)
+                                )
+                            ) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier.padding(horizontal = 10.dp)
+                                ) {
+                                    Text(
+                                        text = ing,
+                                        color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                        if (rowItems.size == 1) {
+                            Spacer(modifier = Modifier.weight(1f))
                         }
                     }
                 }

@@ -1,6 +1,7 @@
 package com.example.cooktok
 
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -35,20 +36,25 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
 import com.example.cooktok.auth.AuthScreen
 import com.example.cooktok.ui.theme.CookTokEmerald
 import com.example.cooktok.ui.theme.CookTokTheme
 import com.example.creation.CreationScreen
+import com.example.data.SessionManager
 import com.example.data.notifications.CookTokNotificationHelper
 import com.example.feed.FeedScreen
 import com.example.profile.ProfileScreen
+import com.example.profile.PublicUserProfileScreen
 import com.example.search.SearchScreen
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.launch
+import javax.inject.Inject
 
 private enum class CookTokDestination(
     val route: String,
@@ -63,9 +69,13 @@ private enum class CookTokDestination(
 }
 
 private const val ROUTE_AUTH = "auth"
+private const val ROUTE_USER_PROFILE = "user_profile/{userId}"
 
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
+
+    @Inject
+    lateinit var sessionManager: SessionManager
 
     private val openedRecipeIdFromNotification = mutableStateOf<String?>(null)
 
@@ -77,6 +87,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             CookTokTheme {
                 CookTokAppRoot(
+                    sessionManager = sessionManager,
                     notificationRecipeId = openedRecipeIdFromNotification.value,
                     onNotificationConsumed = { openedRecipeIdFromNotification.value = null }
                 )
@@ -99,6 +110,7 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun CookTokAppRoot(
+    sessionManager: SessionManager,
     notificationRecipeId: String?,
     onNotificationConsumed: () -> Unit
 ) {
@@ -129,7 +141,29 @@ private fun CookTokAppRoot(
 
     fun openRecipeInFeed(recipeId: String) {
         targetFeedRecipeId = recipeId
-        navigateToTab(CookTokDestination.FEED)
+        val popped = navController.popBackStack(CookTokDestination.FEED.route, inclusive = false)
+        if (!popped) {
+            navController.navigate(CookTokDestination.FEED.route) {
+                popUpTo(navController.graph.findStartDestination().id) {
+                    saveState = false
+                }
+                launchSingleTop = true
+                restoreState = false
+            }
+        }
+    }
+
+    fun openUserProfile(userId: String) {
+        val cleanId = userId.trim()
+        if (cleanId.isBlank()) return
+        val myUserId = sessionManager.currentSession.userId
+        if (!myUserId.isNullOrBlank() && cleanId == myUserId) {
+            navigateToTab(CookTokDestination.PROFILE)
+        } else {
+            navController.navigate("user_profile/${Uri.encode(cleanId)}") {
+                launchSingleTop = true
+            }
+        }
     }
 
     // Quando o utilizador toca numa notificação, leva-o ao Feed focado nessa receita
@@ -148,7 +182,9 @@ private fun CookTokAppRoot(
     }
 
     val showBottomBar =
-        currentRoute != CookTokDestination.CREATION.route && currentRoute != ROUTE_AUTH
+        currentRoute != CookTokDestination.CREATION.route &&
+            currentRoute != ROUTE_AUTH &&
+            currentRoute?.startsWith("user_profile") != true
     val isDarkFeedBackdrop = currentRoute == CookTokDestination.FEED.route
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -165,7 +201,8 @@ private fun CookTokAppRoot(
                     onOpenInventorySearch = {
                         openInventoryOnSearch = true
                         navigateToTab(CookTokDestination.SEARCH)
-                    }
+                    },
+                    onOpenUserProfile = { userId -> openUserProfile(userId) }
                 )
             }
 
@@ -173,7 +210,8 @@ private fun CookTokAppRoot(
                 SearchScreen(
                     openInventoryOnStart = openInventoryOnSearch,
                     onInventoryStartConsumed = { openInventoryOnSearch = false },
-                    onOpenRecipeInFeed = { recipeId -> openRecipeInFeed(recipeId) }
+                    onOpenRecipeInFeed = { recipeId -> openRecipeInFeed(recipeId) },
+                    onOpenUserProfile = { userId -> openUserProfile(userId) }
                 )
             }
 
@@ -195,6 +233,17 @@ private fun CookTokAppRoot(
             composable(CookTokDestination.PROFILE.route) {
                 ProfileScreen(
                     onNavigateToAuth = navigateToAuth,
+                    onOpenRecipeInFeed = { recipeId -> openRecipeInFeed(recipeId) },
+                    onOpenUserProfile = { userId -> openUserProfile(userId) }
+                )
+            }
+
+            composable(
+                route = ROUTE_USER_PROFILE,
+                arguments = listOf(navArgument("userId") { type = NavType.StringType })
+            ) {
+                PublicUserProfileScreen(
+                    onNavigateBack = { navController.popBackStack() },
                     onOpenRecipeInFeed = { recipeId -> openRecipeInFeed(recipeId) }
                 )
             }

@@ -63,12 +63,14 @@ class FeedViewModel @Inject constructor(
                 _uiState.update {
                     it.copy(
                         isGuest = session.isGuest,
+                        currentUserId = session.userId,
                         currentUsername = session.username,
                         userPreferredCategories = session.preferredCategories.toSet()
                     )
                 }
 
                 if (sessionChanged) {
+                    viewedInSession.clear()
                     needsReshuffle = true
                 }
 
@@ -193,7 +195,7 @@ class FeedViewModel @Inject constructor(
         allFeedItems = allRecipesCache.map { recipe ->
             val ingredients = recipe.ingredients.map { ing ->
                 val qty = listOf(ing.quantity, ing.unit).filter { it.isNotBlank() }.joinToString(" ")
-                if (qty.isNotBlank()) "${ing.name} ($qty)" else ing.name
+                if (qty.isNotBlank()) "${ing.name} — $qty" else ing.name
             }.filter { it.isNotBlank() }
 
             FeedRecipeItem(
@@ -222,8 +224,15 @@ class FeedViewModel @Inject constructor(
     }
 
     fun onRecipeViewed(recipeId: String) {
-        if (recipeId in viewedInSession) return
-        viewedInSession.add(recipeId)
+        val currentUserId = sessionManager.currentSession.userId
+        val recipe = allRecipesCache.firstOrNull { it.id == recipeId }
+        // Não contabiliza auto-visualizações do próprio autor na sua receita
+        if (!currentUserId.isNullOrBlank() && recipe != null && recipe.authorId == currentUserId) {
+            return
+        }
+        val sessionViewKey = "${currentUserId ?: "guest"}:$recipeId"
+        if (sessionViewKey in viewedInSession) return
+        viewedInSession.add(sessionViewKey)
         viewModelScope.launch {
             recipeRepository.registerView(recipeId)
         }
@@ -580,6 +589,7 @@ class FeedViewModel @Inject constructor(
 
     // --- Detalhes da Receita ---
     fun openRecipeDetails(item: FeedRecipeItem) {
+        onRecipeViewed(item.recipe.id)
         _uiState.update { it.copy(selectedRecipeForDetails = item) }
     }
 

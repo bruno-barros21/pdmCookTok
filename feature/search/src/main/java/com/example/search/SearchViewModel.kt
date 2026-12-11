@@ -34,6 +34,7 @@ class SearchViewModel @Inject constructor(
     private var fetchedUsers: List<User> = emptyList()
     private var remoteSearchJob: Job? = null
     private var remoteRecipeJob: Job? = null
+    private val viewedInSession = mutableSetOf<String>()
 
     init {
         observeRepositoryData()
@@ -52,7 +53,7 @@ class SearchViewModel @Inject constructor(
 
                 val dynamicIngredients = allEnrichedRecipes
                     .flatMap { it.ingredientNames }
-                    .map { it.trim().replaceFirstChar { c -> c.uppercase() } }
+                    .map { it.substringBefore(" (").trim().replaceFirstChar { c -> c.uppercase() } }
                     .filter { it.isNotBlank() }
 
                 val mergedPantry = (defaultPantryIngredients() + dynamicIngredients)
@@ -285,6 +286,17 @@ class SearchViewModel @Inject constructor(
     // --- Detalhes ---
     fun openRecipeDetail(item: SearchRecipeItem) {
         _uiState.update { it.copy(selectedRecipeForDetail = item) }
+        val currentUserId = sessionManager.currentSession.userId
+        if (!currentUserId.isNullOrBlank() && item.recipe.authorId == currentUserId) {
+            return
+        }
+        val sessionViewKey = "${currentUserId ?: "guest"}:${item.recipe.id}"
+        if (sessionViewKey !in viewedInSession) {
+            viewedInSession.add(sessionViewKey)
+            viewModelScope.launch {
+                recipeRepository.registerView(item.recipe.id)
+            }
+        }
     }
 
     fun closeRecipeDetail() {

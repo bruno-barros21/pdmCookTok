@@ -361,7 +361,10 @@ fun CreationScreen(
                         onServingsChange = { viewModel.onServingsChange(it) },
                         onDifficultySelected = { viewModel.onDifficultySelected(it) },
                         onAddIngredient = { viewModel.addIngredientRow() },
-                        onUpdateIngredient = { id, name, qty -> viewModel.updateIngredient(id, name, qty) },
+                        onOpenIngredientPicker = { viewModel.openIngredientPicker(it) },
+                        onUpdateIngredient = { id, name, detail, qty, unit ->
+                            viewModel.updateIngredient(id, name, detail, qty, unit)
+                        },
                         onRemoveIngredient = { viewModel.removeIngredientRow(it) },
                         onAddStep = { viewModel.addPreparationStep() },
                         onUpdateStep = { id, text -> viewModel.updatePreparationStep(id, text) },
@@ -440,6 +443,19 @@ fun CreationScreen(
 
             Spacer(modifier = Modifier.height(20.dp))
         }
+    }
+
+    // --- BottomSheet: Seletor de Ingredientes do Inventário ---
+    state.activeIngredientPickerRowId?.let { targetRowId ->
+        val currentRowName = state.ingredients.firstOrNull { it.id == targetRowId }?.name.orEmpty()
+        InventoryIngredientPickerSheet(
+            availableIngredients = state.availableInventoryIngredients,
+            currentSelectedName = currentRowName,
+            onSelectIngredient = { chosen ->
+                viewModel.selectInventoryIngredient(targetRowId, chosen)
+            },
+            onDismiss = { viewModel.closeIngredientPicker() }
+        )
     }
 
     // --- BottomSheet: Galeria vs. Câmara ---

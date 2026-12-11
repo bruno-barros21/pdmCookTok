@@ -1000,6 +1000,7 @@ fun SearchUserCard(
 fun SearchedRecipeDetailSheet(
     item: SearchRecipeItem,
     selectedInventory: Set<String>,
+    onOpenAuthorProfile: () -> Unit = {},
     onOpenInFeed: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
@@ -1042,7 +1043,11 @@ fun SearchedRecipeDetailSheet(
                     text = "Por @${item.authorName} • ${item.category}",
                     style = MaterialTheme.typography.bodyMedium,
                     color = Emerald,
-                    fontWeight = FontWeight.SemiBold
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable(onClick = onOpenAuthorProfile)
+                        .padding(vertical = 2.dp)
                 )
                 Spacer(modifier = Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -1084,8 +1089,10 @@ fun SearchedRecipeDetailSheet(
                 )
             }
 
-            items(item.ingredientNames) { ing ->
-                val isFromInventory = selectedInventory.any { ing.contains(it, ignoreCase = true) }
+            items(item.recipe.ingredients) { ing ->
+                val isFromInventory = selectedInventory.any { ing.name.contains(it, ignoreCase = true) }
+                val qtyPart = listOf(ing.quantity.trim(), ing.unit.trim()).filter { it.isNotBlank() }.joinToString(" ")
+                val formatted = if (qtyPart.isNotBlank()) "${ing.name} — $qtyPart" else ing.name
                 Row(
                     modifier = Modifier.padding(vertical = 2.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -1098,7 +1105,7 @@ fun SearchedRecipeDetailSheet(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = if (isFromInventory) "$ing (no teu inventário)" else ing,
+                        text = if (isFromInventory) "$formatted (no teu inventário)" else formatted,
                         fontWeight = if (isFromInventory) FontWeight.SemiBold else FontWeight.Normal
                     )
                 }

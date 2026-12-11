@@ -41,7 +41,8 @@ fun FeedScreen(
     targetRecipeId: String? = null,
     onTargetRecipeConsumed: () -> Unit = {},
     onNavigateToAuth: () -> Unit = {},
-    onOpenInventorySearch: () -> Unit = {}
+    onOpenInventorySearch: () -> Unit = {},
+    onOpenUserProfile: (String) -> Unit = {}
 ) {
     val state by viewModel.uiState.collectAsState()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -114,26 +115,30 @@ fun FeedScreen(
             else -> {
                 val pagerState = rememberPagerState(pageCount = { state.feedItems.size })
 
-                // Deep-link de notificação ou nova receita publicada
-                LaunchedEffect(targetRecipeId, state.feedItems.size) {
+                // Deep-link de notificação, nova receita publicada ou receita aberta a partir de um perfil
+                LaunchedEffect(targetRecipeId, state.feedItems) {
                     if (targetRecipeId != null && state.feedItems.isNotEmpty()) {
                         val idx = state.feedItems.indexOfFirst { it.recipe.id == targetRecipeId }
                         if (idx >= 0) {
                             pagerState.scrollToPage(idx)
                             onTargetRecipeConsumed()
+                        } else if (state.filterState.activeFiltersCount > 0) {
+                            viewModel.resetFilters()
                         }
                     }
                 }
 
-                // Regista visualização APENAS quando a página estabiliza (settledPage),
-                // evitando re-renderizações a meio do gesto de scroll.
-                LaunchedEffect(pagerState) {
-                    snapshotFlow { pagerState.settledPage }
+                // Regista visualização APENAS quando a página estabiliza (settledPage)
+                // e reavalia sempre que o ID da receita visível ou a conta autenticada muda.
+                val currentFeedItems by rememberUpdatedState(state.feedItems)
+                LaunchedEffect(pagerState, state.currentUserId, state.isGuest) {
+                    snapshotFlow {
+                        currentFeedItems.getOrNull(pagerState.settledPage)?.recipe?.id
+                    }
                         .distinctUntilChanged()
-                        .collect { page ->
-                            val currentItem = state.feedItems.getOrNull(page)
-                            if (currentItem != null) {
-                                viewModel.onRecipeViewed(currentItem.recipe.id)
+                        .collect { recipeId ->
+                            if (!recipeId.isNullOrBlank()) {
+                                viewModel.onRecipeViewed(recipeId)
                             }
                         }
                 }
@@ -158,7 +163,8 @@ fun FeedScreen(
                         onOpenRating = { viewModel.openRatingDialog(item) },
                         onToggleFavorite = { viewModel.openSaveSheet(item) },
                         onOpenRecipeDetails = { viewModel.openRecipeDetails(item) },
-                        onOpenShare = { viewModel.openShareDialog(item) }
+                        onOpenShare = { viewModel.openShareDialog(item) },
+                        onOpenAuthorProfile = { onOpenUserProfile(item.recipe.authorId) }
                     )
                 }
             }
@@ -278,6 +284,10 @@ fun FeedScreen(
     state.selectedRecipeForDetails?.let { item ->
         RecipeDetailsBottomSheet(
             item = item,
+            onOpenAuthorProfile = {
+                viewModel.closeRecipeDetails()
+                onOpenUserProfile(item.recipe.authorId)
+            },
             onOpenRating = {
                 viewModel.closeRecipeDetails()
                 viewModel.openRatingDialog(item)
@@ -322,18 +332,12 @@ fun FeedScreen(
         FeedFriendsListSheet(
             friends = state.friends,
             followedAuthorIds = state.followedAuthorIds,
-            onInspectFriend = { viewModel.inspectFriendProfile(it) },
+            onInspectFriend = { friend ->
+                viewModel.setFriendsSheetOpen(false)
+                onOpenUserProfile(friend.id)
+            },
             onToggleFollow = { friend -> viewModel.toggleFollowAuthor(friend.id, friend.username) },
             onDismiss = { viewModel.setFriendsSheetOpen(false) }
-        )
-    }
-
-    state.inspectedFriend?.let { friend ->
-        FeedFriendProfileSheet(
-            friend = friend,
-            isFollowing = friend.id in state.followedAuthorIds,
-            onToggleFollow = { viewModel.toggleFollowAuthor(friend.id, friend.username) },
-            onDismiss = { viewModel.closeInspectedFriendProfile() }
         )
     }
 
