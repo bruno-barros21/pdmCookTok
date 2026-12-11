@@ -1,55 +1,57 @@
 package com.example.search
 
 import android.content.Context
+import android.content.SharedPreferences
 import dagger.hilt.android.qualifiers.ApplicationContext
-import org.json.JSONArray
-import org.json.JSONObject
+import java.net.URLDecoder
+import java.net.URLEncoder
 import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * Persiste o histórico de pesquisas recentes em SharedPreferences para que sobreviva
- * ao reinício da aplicação e comece vazio quando o utilizador ainda não pesquisou nada.
+ * Persiste o histórico de pesquisas recentes em SharedPreferences (formato URL-encoded
+ * compatível tanto com Android runtime como com testes unitários JVM puros).
  */
 @Singleton
-class SearchHistoryStore @Inject constructor(
-    @ApplicationContext context: Context
+class SearchHistoryStore(
+    private val prefs: SharedPreferences
 ) {
-    private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    @Inject
+    constructor(@ApplicationContext context: Context) : this(
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    )
 
     fun load(): List<RecentSearchItem> {
-        val raw = prefs.getString(KEY_RECENTS_JSON, null) ?: return emptyList()
-        return runCatching {
-            val array = JSONArray(raw)
-            buildList {
-                for (i in 0 until array.length()) {
-                    val obj = array.optJSONObject(i) ?: continue
-                    val query = obj.optString("query").trim()
-                    val targetName = obj.optString("target")
+        val encoded = prefs.getString(KEY_RECENTS_ENCODED, null)
+        if (!encoded.isNullOrBlank()) {
+            return encoded.lines()
+                .mapNotNull { line ->
+                    val sep = line.indexOf('|')
+                    if (sep <= 0) return@mapNotNull null
+                    val targetName = line.substring(0, sep)
+                    val query = runCatching {
+                        URLDecoder.decode(line.substring(sep + 1), "UTF-8").trim()
+                    }.getOrDefault("")
                     val target = SearchTarget.entries.firstOrNull { it.name == targetName }
                         ?: SearchTarget.RECIPES
-                    if (query.isNotBlank()) {
-                        add(RecentSearchItem(query = query, target = target))
-                    }
+                    if (query.isNotBlank()) RecentSearchItem(query = query, target = target) else null
                 }
-            }.take(MAX_ITEMS)
-        }.getOrDefault(emptyList())
+                .take(MAX_ITEMS)
+        }
+        return emptyList()
     }
 
     fun save(items: List<RecentSearchItem>) {
-        val array = JSONArray()
-        items.take(MAX_ITEMS).forEach { item ->
-            val obj = JSONObject()
-                .put("query", item.query)
-                .put("target", item.target.name)
-            array.put(obj)
+        val payload = items.take(MAX_ITEMS).joinToString("\n") { item ->
+            val safeQuery = URLEncoder.encode(item.query.trim(), "UTF-8")
+            "${item.target.name}|$safeQuery"
         }
-        prefs.edit().putString(KEY_RECENTS_JSON, array.toString()).apply()
+        prefs.edit().putString(KEY_RECENTS_ENCODED, payload).apply()
     }
 
     companion object {
         private const val PREFS_NAME = "cooktok_search_history"
-        private const val KEY_RECENTS_JSON = "recent_searches_json"
+        private const val KEY_RECENTS_ENCODED = "recent_searches_v2"
         private const val MAX_ITEMS = 8
     }
 }

@@ -5,6 +5,12 @@ import androidx.room.PrimaryKey
 import com.example.model.Difficulty
 import com.example.model.Ingredient
 import com.example.model.Recipe
+import com.google.gson.Gson
+import com.google.gson.reflect.TypeToken
+
+private val roomJson = Gson()
+private val ingredientListType = object : TypeToken<List<Ingredient>>() {}.type
+private val stringListType = object : TypeToken<List<String>>() {}.type
 
 @Entity(tableName = "recipes")
 data class RecipeEntity(
@@ -17,8 +23,8 @@ data class RecipeEntity(
     val authorUsername: String = "",
     val videoUrl: String?,
     val photoUrl: String?,
-    val ingredientsSerialized: String, // Formato: "id|name|quantity|unit;..."
-    val stepsSerialized: String,       // Formato: "passo1||passo2"
+    val ingredientsSerialized: String, // Array JSON (com fallback retrocompatível para "id|name|qty|unit;...")
+    val stepsSerialized: String,       // Array JSON (com fallback retrocompatível para "passo1||passo2")
     val durationMinutes: Int,
     val portions: Int,
     val difficulty: String,
@@ -36,6 +42,41 @@ data class RecipeEntity(
     val createdAt: Long
 )
 
+private fun deserializeIngredients(raw: String): List<Ingredient> {
+    val trimmed = raw.trim()
+    if (trimmed.isBlank()) return emptyList()
+    if (trimmed.startsWith("[")) {
+        runCatching {
+            val parsed: List<Ingredient>? = roomJson.fromJson(trimmed, ingredientListType)
+            if (parsed != null) return parsed
+        }
+    }
+    // Fallback retrocompatível para linhas antigas em cache Room
+    return trimmed.split(";").mapNotNull { item ->
+        val parts = item.split("|")
+        if (parts.size >= 2) {
+            Ingredient(
+                id = parts[0],
+                name = parts[1],
+                quantity = parts.getOrNull(2) ?: "",
+                unit = parts.getOrNull(3) ?: ""
+            )
+        } else null
+    }
+}
+
+private fun deserializeSteps(raw: String): List<String> {
+    val trimmed = raw.trim()
+    if (trimmed.isBlank()) return emptyList()
+    if (trimmed.startsWith("[")) {
+        runCatching {
+            val parsed: List<String>? = roomJson.fromJson(trimmed, stringListType)
+            if (parsed != null) return parsed
+        }
+    }
+    return trimmed.split("||")
+}
+
 fun RecipeEntity.toDomain(): Recipe = Recipe(
     id = id,
     title = title,
@@ -46,20 +87,8 @@ fun RecipeEntity.toDomain(): Recipe = Recipe(
     authorUsername = authorUsername.ifBlank { authorId },
     videoUrl = videoUrl,
     photoUrl = photoUrl,
-    ingredients = if (ingredientsSerialized.isBlank()) emptyList() else {
-        ingredientsSerialized.split(";").mapNotNull { item ->
-            val parts = item.split("|")
-            if (parts.size >= 2) {
-                Ingredient(
-                    id = parts[0],
-                    name = parts[1],
-                    quantity = parts.getOrNull(2) ?: "",
-                    unit = parts.getOrNull(3) ?: ""
-                )
-            } else null
-        }
-    },
-    steps = if (stepsSerialized.isBlank()) emptyList() else stepsSerialized.split("||"),
+    ingredients = deserializeIngredients(ingredientsSerialized),
+    steps = deserializeSteps(stepsSerialized),
     durationMinutes = durationMinutes,
     portions = portions,
     difficulty = runCatching { Difficulty.valueOf(difficulty) }.getOrDefault(Difficulty.MEDIUM),
@@ -87,14 +116,8 @@ fun Recipe.toEntity(): RecipeEntity = RecipeEntity(
     authorUsername = authorUsername.ifBlank { authorId },
     videoUrl = videoUrl,
     photoUrl = photoUrl,
-    ingredientsSerialized = ingredients.joinToString(";") { ing ->
-        val safeId = ing.id.replace("|", "").replace(";", "")
-        val safeName = ing.name.replace("|", "/").replace(";", ",")
-        val safeQty = ing.quantity.replace("|", "/").replace(";", ",")
-        val safeUnit = ing.unit.replace("|", "/").replace(";", ",")
-        "$safeId|$safeName|$safeQty|$safeUnit"
-    },
-    stepsSerialized = steps.joinToString("||"),
+    ingredientsSerialized = roomJson.toJson(ingredients),
+    stepsSerialized = roomJson.toJson(steps),
     durationMinutes = durationMinutes,
     portions = portions,
     difficulty = difficulty.name,

@@ -1,6 +1,7 @@
 package com.example.data
 
 import android.content.Context
+import android.content.SharedPreferences
 import com.example.model.User
 import com.example.model.UserSession
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -11,10 +12,13 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 @Singleton
-class SessionManager @Inject constructor(
-    @ApplicationContext context: Context
+class SessionManager(
+    private val prefs: SharedPreferences
 ) {
-    private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    @Inject
+    constructor(@ApplicationContext context: Context) : this(
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    )
 
     private val _session = MutableStateFlow(loadStoredSession())
     val session: StateFlow<UserSession> = _session.asStateFlow()
@@ -73,7 +77,10 @@ class SessionManager @Inject constructor(
     private fun loadStoredSession(): UserSession {
         val isGuest = prefs.getBoolean(KEY_IS_GUEST, true)
         val userId = prefs.getString(KEY_USER_ID, null)
-        if (isGuest || userId.isNullOrBlank()) {
+        val token = prefs.getString(KEY_TOKEN, null)
+        // Se não houver token ou for um token legado pré-JWT (sem 3 segmentos), limpa para modo visitante
+        val hasValidJwtFormat = !token.isNullOrBlank() && token.count { it == '.' } == 2
+        if (isGuest || userId.isNullOrBlank() || !hasValidJwtFormat) {
             return UserSession(isGuest = true)
         }
         val categoriesRaw = prefs.getString(KEY_PREFERRED_CATEGORIES, "").orEmpty()
@@ -84,7 +91,7 @@ class SessionManager @Inject constructor(
             username = prefs.getString(KEY_USERNAME, null),
             displayName = prefs.getString(KEY_DISPLAY_NAME, null),
             avatarUrl = prefs.getString(KEY_AVATAR_URL, null),
-            token = prefs.getString(KEY_TOKEN, null),
+            token = token,
             preferredCategories = categories
         )
     }

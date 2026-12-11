@@ -4,8 +4,11 @@ const crypto = require('crypto');
 const { Pool } = require('pg');
 
 const app = express();
+app.disable('x-powered-by');
 app.use(cors());
-app.use(express.json());
+app.use(express.json({ limit: '256kb' }));
+
+const JWT_SECRET = process.env.JWT_SECRET || 'cooktok_jwt_hmac_sha256_secret_key_2026';
 
 const pool = new Pool({
   host: process.env.DB_HOST || 'users-db',
@@ -15,6 +18,9 @@ const pool = new Pool({
   port: parseInt(process.env.DB_PORT || '5432', 10),
 });
 
+// ==========================================
+// SEGURANÇA: PASSWORD SCRYPT + JWT HS256 + RATE LIMITING
+// ==========================================
 function hashPassword(password) {
   const salt = crypto.randomBytes(16).toString('hex');
   const derived = crypto.scryptSync(password, salt, 64).toString('hex');
@@ -30,8 +36,107 @@ function verifyPassword(password, storedHash) {
   return crypto.timingSafeEqual(derived, keyBuf);
 }
 
-function generateSessionToken(userId) {
-  return `cooktok_${userId}_${crypto.randomBytes(16).toString('hex')}`;
+function toBase64Url(input) {
+  return Buffer.from(input)
+    .toString('base64')
+    .replace(/=/g, '')
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_');
+}
+
+function fromBase64Url(str) {
+  const normalized = str.replace(/-/g, '+').replace(/_/g, '/');
+  const padded = normalized + '='.repeat((4 - (normalized.length % 4)) % 4);
+  return Buffer.from(padded, 'base64');
+}
+
+function signJwt(payload, expiresInSeconds = 7 * 24 * 3600) {
+  const nowSec = Math.floor(Date.now() / 1000);
+  const headerB64 = toBase64Url(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));
+  const payloadB64 = toBase64Url(
+    JSON.stringify({ ...payload, iat: nowSec, exp: nowSec + expiresInSeconds })
+  );
+  const signingInput = `${headerB64}.${payloadB64}`;
+  const sig = crypto
+    .createHmac('sha256', JWT_SECRET)
+    .update(signingInput)
+    .digest('base64')
+    .replace(/=/g, '')
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_');
+  return `${signingInput}.${sig}`;
+}
+
+function verifyJwt(token) {
+  if (!token || typeof token !== 'string') return null;
+  const parts = token.split('.');
+  if (parts.length !== 3) return null;
+  const [headerB64, payloadB64, sigB64] = parts;
+  const signingInput = `${headerB64}.${payloadB64}`;
+  const expectedSig = crypto
+    .createHmac('sha256', JWT_SECRET)
+    .update(signingInput)
+    .digest('base64')
+    .replace(/=/g, '')
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_');
+  const actualBuf = Buffer.from(sigB64);
+  const expectedBuf = Buffer.from(expectedSig);
+  if (actualBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(actualBuf, expectedBuf)) {
+    return null;
+  }
+  try {
+    const payload = JSON.parse(fromBase64Url(payloadB64).toString('utf8'));
+    if (!payload || !payload.sub) return null;
+    if (payload.exp && Math.floor(Date.now() / 1000) > payload.exp) return null;
+    return payload;
+  } catch (_err) {
+    return null;
+  }
+}
+
+function requireAuth(req, res, next) {
+  const authHeader = req.headers.authorization || '';
+  if (!authHeader.startsWith('Bearer ')) {
+    return res.status(401).json({ error: 'Autenticação obrigatória (token Bearer em falta).' });
+  }
+  const token = authHeader.slice(7).trim();
+  const decoded = verifyJwt(token);
+  if (!decoded) {
+    return res.status(401).json({ error: 'Sessão inválida ou expirada. Inicia sessão novamente.' });
+  }
+  req.auth = decoded;
+  next();
+}
+
+// Rate limiter em memória contra tentativas de força bruta no login (máx. 10 falhas / 5 min)
+const loginAttempts = new Map();
+const LOGIN_WINDOW_MS = 5 * 60 * 1000;
+const MAX_FAILED_ATTEMPTS = 10;
+
+function checkLoginRateLimit(key) {
+  const now = Date.now();
+  const entry = loginAttempts.get(key);
+  if (!entry) return { blocked: false };
+  if (now - entry.firstAt > LOGIN_WINDOW_MS) {
+    loginAttempts.delete(key);
+    return { blocked: false };
+  }
+  return { blocked: entry.count >= MAX_FAILED_ATTEMPTS };
+}
+
+function recordFailedLogin(key) {
+  const now = Date.now();
+  const entry = loginAttempts.get(key);
+  if (!entry || now - entry.firstAt > LOGIN_WINDOW_MS) {
+    loginAttempts.set(key, { count: 1, firstAt: now });
+  } else {
+    entry.count += 1;
+  }
+}
+
+function clearFailedLogin(key) {
+  loginAttempts.delete(key);
 }
 
 async function upgradeSeedPasswords() {
@@ -61,13 +166,19 @@ const mapUserRow = (row, isFollowing = false) => ({
   isFollowing: Boolean(isFollowing),
 });
 
+function handleServerError(res, context, err) {
+  console.error(`[user-service] ${context}:`, err.message);
+  return res.status(500).json({ error: 'Erro interno no serviço de utilizadores.' });
+}
+
 // Health check
 app.get(['/health', '/api/users/health'], async (_req, res) => {
   try {
     await pool.query('SELECT 1');
     res.json({ status: 'ok', service: 'user-service' });
   } catch (err) {
-    res.status(503).json({ status: 'degraded', service: 'user-service', error: err.message });
+    console.error('[user-service] healthcheck degraded:', err.message);
+    res.status(503).json({ status: 'degraded', service: 'user-service' });
   }
 });
 
@@ -76,15 +187,21 @@ app.post('/api/users/register', async (req, res) => {
   try {
     const username = (req.body.username || '').trim().replace(/^@/, '').toLowerCase();
     const displayName = (req.body.displayName || '').trim();
-    const password = req.body.password || '';
-    const bio = (req.body.bio || '').trim();
+    const password = String(req.body.password || '');
+    const bio = (req.body.bio || '').trim().slice(0, 500);
     const preferredCategories = Array.isArray(req.body.preferredCategories)
-      ? req.body.preferredCategories
+      ? req.body.preferredCategories.slice(0, 12)
       : ['Prato Principal', 'Massas'];
 
-    if (!username || !displayName || password.length < 4) {
+    if (!username || !displayName || password.length < 6) {
       return res.status(400).json({
-        error: 'Username, nome e password (mínimo 4 caracteres) são obrigatórios.',
+        error: 'Username, nome e password (mínimo 6 caracteres) são obrigatórios.',
+      });
+    }
+
+    if (!/^[a-z0-9_.-]{2,32}$/.test(username)) {
+      return res.status(400).json({
+        error: 'O @username deve ter 2 a 32 caracteres (letras, números, _, . ou -).',
       });
     }
 
@@ -93,7 +210,7 @@ app.post('/api/users/register', async (req, res) => {
       return res.status(409).json({ error: 'Este @username já está registado.' });
     }
 
-    const id = `user_${Date.now()}`;
+    const id = `user_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
     const passwordHash = hashPassword(password);
     const createdAt = Date.now();
 
@@ -101,26 +218,34 @@ app.post('/api/users/register', async (req, res) => {
       `INSERT INTO users (id, username, display_name, password_hash, bio, preferred_categories, followers_count, following_count, created_at)
        VALUES ($1, $2, $3, $4, $5, $6::jsonb, 0, 0, $7)
        RETURNING *`,
-      [id, username, displayName, passwordHash, bio, JSON.stringify(preferredCategories), createdAt]
+      [id, username, displayName.slice(0, 80), passwordHash, bio, JSON.stringify(preferredCategories), createdAt]
     );
 
     res.status(201).json({
-      token: generateSessionToken(id),
+      token: signJwt({ sub: id, username }),
       user: mapUserRow(rows[0], false),
     });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return handleServerError(res, 'register', err);
   }
 });
 
 // 2. POST /api/users/login
 app.post('/api/users/login', async (req, res) => {
   try {
-    const username = (req.body.username || '').trim().replace(/^@/, '');
-    const password = req.body.password || '';
+    const username = (req.body.username || '').trim().replace(/^@/, '').toLowerCase();
+    const password = String(req.body.password || '');
 
     if (!username || !password) {
       return res.status(400).json({ error: 'Username e password são obrigatórios.' });
+    }
+
+    const clientIp = (req.headers['x-real-ip'] || req.ip || 'unknown').toString();
+    const rateKey = `${clientIp}:${username}`;
+    if (checkLoginRateLimit(rateKey).blocked) {
+      return res.status(429).json({
+        error: 'Demasiadas tentativas falhadas. Aguarda alguns minutos antes de tentar novamente.',
+      });
     }
 
     const { rows } = await pool.query(
@@ -128,24 +253,27 @@ app.post('/api/users/login', async (req, res) => {
       [username]
     );
     if (rows.length === 0) {
+      recordFailedLogin(rateKey);
       return res.status(401).json({ error: 'Credenciais inválidas.' });
     }
 
     const userRow = rows[0];
     if (!verifyPassword(password, userRow.password_hash)) {
+      recordFailedLogin(rateKey);
       return res.status(401).json({ error: 'Credenciais inválidas.' });
     }
 
+    clearFailedLogin(rateKey);
     res.json({
-      token: generateSessionToken(userRow.id),
+      token: signJwt({ sub: userRow.id, username: userRow.username }),
       user: mapUserRow(userRow, false),
     });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return handleServerError(res, 'login', err);
   }
 });
 
-// 3. GET /api/users?q=...&requesterId=... (Pesquisa de utilizadores registados)
+// 3. GET /api/users?q=...&requesterId=... (Pesquisa de utilizadores por nome ou @username)
 app.get('/api/users', async (req, res) => {
   try {
     const q = (req.query.q || '').trim();
@@ -157,13 +285,14 @@ app.get('/api/users', async (req, res) => {
       const result = await pool.query(
         `SELECT * FROM users
          WHERE username ILIKE $1 OR display_name ILIKE $1
-         ORDER BY followers_count DESC, display_name ASC`,
+         ORDER BY followers_count DESC, display_name ASC
+         LIMIT 50`,
         [pattern]
       );
       rows = result.rows;
     } else {
       const result = await pool.query(
-        'SELECT * FROM users ORDER BY followers_count DESC, display_name ASC'
+        'SELECT * FROM users ORDER BY followers_count DESC, display_name ASC LIMIT 50'
       );
       rows = result.rows;
     }
@@ -179,7 +308,7 @@ app.get('/api/users', async (req, res) => {
 
     res.json(rows.map((r) => mapUserRow(r, followedIds.has(r.id))));
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return handleServerError(res, 'searchUsers', err);
   }
 });
 
@@ -190,7 +319,7 @@ app.get('/api/users/:id', async (req, res) => {
     const requesterId = (req.query.requesterId || '').trim();
 
     const { rows } = await pool.query('SELECT * FROM users WHERE id = $1', [userId]);
-    if (rows.length === 0) return res.status(404).json({ error: 'User not found' });
+    if (rows.length === 0) return res.status(404).json({ error: 'Utilizador não encontrado.' });
 
     let isFollowing = false;
     if (requesterId && requesterId !== userId) {
@@ -203,32 +332,36 @@ app.get('/api/users/:id', async (req, res) => {
 
     res.json(mapUserRow(rows[0], isFollowing));
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return handleServerError(res, 'getUser', err);
   }
 });
 
-// 5. PUT /api/users/:id (Editar perfil e interesses)
-app.put('/api/users/:id', async (req, res) => {
+// 5. PUT /api/users/:id (PROTEGIDO JWT + verificação de titularidade contra IDOR)
+app.put('/api/users/:id', requireAuth, async (req, res) => {
   try {
     const userId = req.params.id;
+    if (req.auth.sub !== userId) {
+      return res.status(403).json({ error: 'Não tens permissão para editar o perfil de outro utilizador.' });
+    }
+
     const existingRes = await pool.query('SELECT * FROM users WHERE id = $1', [userId]);
     if (existingRes.rows.length === 0) {
-      return res.status(404).json({ error: 'User not found' });
+      return res.status(404).json({ error: 'Utilizador não encontrado.' });
     }
     const current = existingRes.rows[0];
 
     const displayName = req.body.displayName !== undefined
-      ? String(req.body.displayName).trim()
+      ? String(req.body.displayName).trim().slice(0, 80)
       : current.display_name;
     const username = req.body.username !== undefined
       ? String(req.body.username).trim().replace(/^@/, '').toLowerCase()
       : current.username;
-    const bio = req.body.bio !== undefined ? String(req.body.bio).trim() : current.bio;
+    const bio = req.body.bio !== undefined ? String(req.body.bio).trim().slice(0, 500) : current.bio;
     const avatarUrl = req.body.avatarUrl !== undefined
       ? (req.body.avatarUrl ? String(req.body.avatarUrl).trim() : null)
       : current.avatar_url;
     const preferredCategories = Array.isArray(req.body.preferredCategories)
-      ? req.body.preferredCategories
+      ? req.body.preferredCategories.slice(0, 12)
       : current.preferred_categories;
 
     if (!displayName || !username) {
@@ -255,11 +388,11 @@ app.put('/api/users/:id', async (req, res) => {
 
     res.json(mapUserRow(rows[0], false));
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return handleServerError(res, 'updateUser', err);
   }
 });
 
-// 6. GET /api/users/:id/friends (APENAS amigos mútuos: :id segue o utilizador E o utilizador segue :id)
+// 6. GET /api/users/:id/friends (APENAS amigos mútuos)
 app.get('/api/users/:id/friends', async (req, res) => {
   try {
     const query = `
@@ -271,11 +404,11 @@ app.get('/api/users/:id/friends', async (req, res) => {
     const { rows } = await pool.query(query, [req.params.id]);
     res.json(rows.map((r) => mapUserRow(r, true)));
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return handleServerError(res, 'getFriends', err);
   }
 });
 
-// 6b. GET /api/users/:id/following (Todos os utilizadores que :id segue, mesmo unilateralmente)
+// 6b. GET /api/users/:id/following (Todos os utilizadores seguidos)
 app.get('/api/users/:id/following', async (req, res) => {
   try {
     const query = `
@@ -287,14 +420,17 @@ app.get('/api/users/:id/following', async (req, res) => {
     const { rows } = await pool.query(query, [req.params.id]);
     res.json(rows.map((r) => mapUserRow(r, true)));
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return handleServerError(res, 'getFollowing', err);
   }
 });
 
-// 7. POST /api/users/:id/follow (Seguir outro utilizador)
-app.post('/api/users/:id/follow', async (req, res) => {
+// 7. POST /api/users/:id/follow (PROTEGIDO JWT)
+app.post('/api/users/:id/follow', requireAuth, async (req, res) => {
   try {
     const followerId = req.params.id;
+    if (req.auth.sub !== followerId) {
+      return res.status(403).json({ error: 'Operação não autorizada para outro utilizador.' });
+    }
     const targetUserId = (req.body.targetUserId || '').trim();
 
     if (!targetUserId || followerId === targetUserId) {
@@ -322,19 +458,22 @@ app.post('/api/users/:id/follow', async (req, res) => {
 
     const targetRes = await pool.query('SELECT * FROM users WHERE id = $1', [targetUserId]);
     if (targetRes.rows.length === 0) {
-      return res.status(404).json({ error: 'Target user not found' });
+      return res.status(404).json({ error: 'Utilizador de destino não encontrado.' });
     }
 
     res.json(mapUserRow(targetRes.rows[0], true));
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return handleServerError(res, 'followUser', err);
   }
 });
 
-// 8. DELETE /api/users/:id/follow/:targetUserId (Deixar de seguir)
-app.delete('/api/users/:id/follow/:targetUserId', async (req, res) => {
+// 8. DELETE /api/users/:id/follow/:targetUserId (PROTEGIDO JWT)
+app.delete('/api/users/:id/follow/:targetUserId', requireAuth, async (req, res) => {
   try {
     const followerId = req.params.id;
+    if (req.auth.sub !== followerId) {
+      return res.status(403).json({ error: 'Operação não autorizada para outro utilizador.' });
+    }
     const targetUserId = req.params.targetUserId;
 
     await pool.query(
@@ -357,11 +496,11 @@ app.delete('/api/users/:id/follow/:targetUserId', async (req, res) => {
     }
     res.json(mapUserRow(targetRes.rows[0], false));
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return handleServerError(res, 'unfollowUser', err);
   }
 });
 
 app.listen(8080, async () => {
   await upgradeSeedPasswords();
-  console.log('User Service a correr no porto 8080');
+  console.log('User Service (JWT secured) a correr no porto 8080');
 });

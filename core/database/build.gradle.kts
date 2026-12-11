@@ -24,10 +24,11 @@ android {
 dependencies {
     implementation(project(":core:model"))
 
-    // Room
+    // Room + JSON serialization
     implementation(libs.room.runtime)
     implementation(libs.room.ktx)
     ksp(libs.room.compiler)
+    implementation("com.google.code.gson:gson:2.13.1")
 
     // Hilt
     implementation(libs.hilt.android)

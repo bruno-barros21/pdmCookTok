@@ -160,8 +160,9 @@ class NetworkSocialRepository @Inject constructor(
     override suspend fun addRecipeToList(userId: String, listId: String, recipeId: String): Result<Unit> = runCatching {
         val existing = favoriteListDao.getByUserOnce(userId).firstOrNull { it.id == listId }
         if (existing != null) {
-            val ids = existing.toDomain().recipeIds.toMutableSet().apply { add(recipeId) }
-            favoriteListDao.upsert(existing.copy(recipeIdsSerialized = ids.joinToString(",")))
+            val domain = existing.toDomain()
+            val updated = domain.copy(recipeIds = (domain.recipeIds + recipeId).distinct())
+            favoriteListDao.upsert(updated.toEntity(userId))
         }
         recipeDao.setFavorite(recipeId, true)
         cookTokApi.addRecipeToList(listId, AddRecipeToListRequestDto(recipeId))
@@ -170,8 +171,9 @@ class NetworkSocialRepository @Inject constructor(
     override suspend fun removeRecipeFromList(userId: String, listId: String, recipeId: String): Result<Unit> = runCatching {
         val existing = favoriteListDao.getByUserOnce(userId).firstOrNull { it.id == listId }
         if (existing != null) {
-            val ids = existing.toDomain().recipeIds.toMutableSet().apply { remove(recipeId) }
-            favoriteListDao.upsert(existing.copy(recipeIdsSerialized = ids.joinToString(",")))
+            val domain = existing.toDomain()
+            val updated = domain.copy(recipeIds = domain.recipeIds - recipeId)
+            favoriteListDao.upsert(updated.toEntity(userId))
         }
         cookTokApi.removeRecipeFromList(listId, recipeId)
     }

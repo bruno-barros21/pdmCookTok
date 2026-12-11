@@ -29,7 +29,16 @@ object NetworkModule {
 
     @Provides
     @Singleton
-    fun provideOkHttpClient(): OkHttpClient = OkHttpClient.Builder()
+    fun provideAuthTokenProvider(
+        impl: SharedPrefsAuthTokenProvider
+    ): AuthTokenProvider = impl
+
+    @Provides
+    @Singleton
+    fun provideOkHttpClient(
+        authTokenProvider: AuthTokenProvider
+    ): OkHttpClient = OkHttpClient.Builder()
+        .addInterceptor(AuthInterceptor(authTokenProvider))
         .connectTimeout(5, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
         .writeTimeout(30, TimeUnit.SECONDS)

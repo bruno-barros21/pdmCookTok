@@ -113,9 +113,10 @@ class AuthViewModel @Inject constructor(
         val cleanUser = state.username.trim().removePrefix("@")
         val cleanPass = state.password
 
-        if (cleanUser.isBlank() || cleanPass.length < 4) {
+        val minPassLen = if (state.isRegisterMode) 6 else 4
+        if (cleanUser.isBlank() || cleanPass.length < minPassLen) {
             _uiState.update {
-                it.copy(errorMessage = "Introduz o @username e uma password (mín. 4 caracteres).")
+                it.copy(errorMessage = "Introduz o @username e uma password (mín. $minPassLen caracteres).")
             }
             return
         }

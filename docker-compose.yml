@@ -5,14 +5,14 @@ services:
   users-db:
     image: postgres:15-alpine
     environment:
-      POSTGRES_USER: user_admin
-      POSTGRES_PASSWORD: user_secret
+      POSTGRES_USER: ${USERS_DB_USER:-user_admin}
+      POSTGRES_PASSWORD: ${USERS_DB_PASSWORD:-user_secret}
       POSTGRES_DB: cooktok_users_db
     volumes:
       - users_db_data:/var/lib/postgresql/data
       - ./user-service/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U user_admin -d cooktok_users_db"]
+      test: ["CMD-SHELL", "pg_isready -U ${USERS_DB_USER:-user_admin} -d cooktok_users_db"]
       interval: 5s
       timeout: 5s
       retries: 10
@@ -20,14 +20,15 @@ services:
 
   user-service:
     build: ./user-service
-    ports:
-      - "8081:8080"
+    expose:
+      - "8080"
     environment:
       - DB_HOST=users-db
-      - DB_USER=user_admin
-      - DB_PASSWORD=user_secret
+      - DB_USER=${USERS_DB_USER:-user_admin}
+      - DB_PASSWORD=${USERS_DB_PASSWORD:-user_secret}
       - DB_NAME=cooktok_users_db
       - DB_PORT=5432
+      - JWT_SECRET=${JWT_SECRET:-cooktok_jwt_hmac_sha256_secret_key_2026}
     depends_on:
       users-db:
         condition: service_healthy
@@ -39,14 +40,14 @@ services:
   recipes-db:
     image: postgres:15-alpine
     environment:
-      POSTGRES_USER: recipe_admin
-      POSTGRES_PASSWORD: recipe_secret
+      POSTGRES_USER: ${RECIPES_DB_USER:-recipe_admin}
+      POSTGRES_PASSWORD: ${RECIPES_DB_PASSWORD:-recipe_secret}
       POSTGRES_DB: cooktok_recipes_db
     volumes:
       - recipes_db_data:/var/lib/postgresql/data
       - ./recipe-service/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U recipe_admin -d cooktok_recipes_db"]
+      test: ["CMD-SHELL", "pg_isready -U ${RECIPES_DB_USER:-recipe_admin} -d cooktok_recipes_db"]
       interval: 5s
       timeout: 5s
       retries: 10
@@ -54,14 +55,16 @@ services:
 
   recipe-service:
     build: ./recipe-service
-    ports:
-      - "8082:8080"
+    expose:
+      - "8080"
     environment:
       - DB_HOST=recipes-db
-      - DB_USER=recipe_admin
-      - DB_PASSWORD=recipe_secret
+      - DB_USER=${RECIPES_DB_USER:-recipe_admin}
+      - DB_PASSWORD=${RECIPES_DB_PASSWORD:-recipe_secret}
       - DB_NAME=cooktok_recipes_db
       - DB_PORT=5432
+      - JWT_SECRET=${JWT_SECRET:-cooktok_jwt_hmac_sha256_secret_key_2026}
+      - INTERNAL_API_SECRET=${INTERNAL_API_SECRET:-cooktok_internal_mesh_secret_2026}
     depends_on:
       recipes-db:
         condition: service_healthy
@@ -73,14 +76,14 @@ services:
   social-db:
     image: postgres:15-alpine
     environment:
-      POSTGRES_USER: social_admin
-      POSTGRES_PASSWORD: social_secret
+      POSTGRES_USER: ${SOCIAL_DB_USER:-social_admin}
+      POSTGRES_PASSWORD: ${SOCIAL_DB_PASSWORD:-social_secret}
       POSTGRES_DB: cooktok_social_db
     volumes:
       - social_db_data:/var/lib/postgresql/data
       - ./social-service/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U social_admin -d cooktok_social_db"]
+      test: ["CMD-SHELL", "pg_isready -U ${SOCIAL_DB_USER:-social_admin} -d cooktok_social_db"]
       interval: 5s
       timeout: 5s
       retries: 10
@@ -88,15 +91,17 @@ services:
 
   social-service:
     build: ./social-service
-    ports:
-      - "8083:8080"
+    expose:
+      - "8080"
     environment:
       - DB_HOST=social-db
-      - DB_USER=social_admin
-      - DB_PASSWORD=social_secret
+      - DB_USER=${SOCIAL_DB_USER:-social_admin}
+      - DB_PASSWORD=${SOCIAL_DB_PASSWORD:-social_secret}
       - DB_NAME=cooktok_social_db
       - DB_PORT=5432
       - RECIPE_SERVICE_URL=http://recipe-service:8080
+      - JWT_SECRET=${JWT_SECRET:-cooktok_jwt_hmac_sha256_secret_key_2026}
+      - INTERNAL_API_SECRET=${INTERNAL_API_SECRET:-cooktok_internal_mesh_secret_2026}
     depends_on:
       social-db:
         condition: service_healthy
@@ -108,14 +113,14 @@ services:
   media-db:
     image: postgres:15-alpine
     environment:
-      POSTGRES_USER: media_admin
-      POSTGRES_PASSWORD: media_secret
+      POSTGRES_USER: ${MEDIA_DB_USER:-media_admin}
+      POSTGRES_PASSWORD: ${MEDIA_DB_PASSWORD:-media_secret}
       POSTGRES_DB: cooktok_media_db
     volumes:
       - media_db_data:/var/lib/postgresql/data
       - ./media-service/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U media_admin -d cooktok_media_db"]
+      test: ["CMD-SHELL", "pg_isready -U ${MEDIA_DB_USER:-media_admin} -d cooktok_media_db"]
       interval: 5s
       timeout: 5s
       retries: 10
@@ -123,15 +128,16 @@ services:
 
   media-service:
     build: ./media-service
-    ports:
-      - "8084:8080"
+    expose:
+      - "8080"
     environment:
       - DB_HOST=media-db
-      - DB_USER=media_admin
-      - DB_PASSWORD=media_secret
+      - DB_USER=${MEDIA_DB_USER:-media_admin}
+      - DB_PASSWORD=${MEDIA_DB_PASSWORD:-media_secret}
       - DB_NAME=cooktok_media_db
       - DB_PORT=5432
       - UPLOAD_DIR=/app/uploads
+      - JWT_SECRET=${JWT_SECRET:-cooktok_jwt_hmac_sha256_secret_key_2026}
     volumes:
       - media_uploads:/app/uploads
     depends_on:
@@ -140,7 +146,7 @@ services:
     restart: unless-stopped
 
   # ==========================================
-  # API GATEWAY (NGINX)
+  # API GATEWAY (NGINX — ÚNICO PONTO DE ENTRADA EXTERNO :8080)
   # ==========================================
   api-gateway:
     image: nginx:alpine

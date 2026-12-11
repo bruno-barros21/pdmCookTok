@@ -1,12 +1,16 @@
 const express = require('express');
 const cors = require('cors');
+const crypto = require('crypto');
 const { Pool } = require('pg');
 
 const app = express();
+app.disable('x-powered-by');
 app.use(cors());
-app.use(express.json());
+app.use(express.json({ limit: '256kb' }));
 
 const RECIPE_SERVICE_URL = process.env.RECIPE_SERVICE_URL || 'http://recipe-service:8080';
+const JWT_SECRET = process.env.JWT_SECRET || 'cooktok_jwt_hmac_sha256_secret_key_2026';
+const INTERNAL_API_SECRET = process.env.INTERNAL_API_SECRET || 'cooktok_internal_mesh_secret_2026';
 
 const pool = new Pool({
   host: process.env.DB_HOST || 'social-db',
@@ -16,7 +20,59 @@ const pool = new Pool({
   port: parseInt(process.env.DB_PORT || '5432', 10),
 });
 
-// Comunicação inter-serviço defensiva com timeout curto (graceful degradation)
+function fromBase64Url(str) {
+  const normalized = str.replace(/-/g, '+').replace(/_/g, '/');
+  const padded = normalized + '='.repeat((4 - (normalized.length % 4)) % 4);
+  return Buffer.from(padded, 'base64');
+}
+
+function verifyJwt(token) {
+  if (!token || typeof token !== 'string') return null;
+  const parts = token.split('.');
+  if (parts.length !== 3) return null;
+  const [headerB64, payloadB64, sigB64] = parts;
+  const signingInput = `${headerB64}.${payloadB64}`;
+  const expectedSig = crypto
+    .createHmac('sha256', JWT_SECRET)
+    .update(signingInput)
+    .digest('base64')
+    .replace(/=/g, '')
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_');
+  const actualBuf = Buffer.from(sigB64);
+  const expectedBuf = Buffer.from(expectedSig);
+  if (actualBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(actualBuf, expectedBuf)) {
+    return null;
+  }
+  try {
+    const payload = JSON.parse(fromBase64Url(payloadB64).toString('utf8'));
+    if (!payload || !payload.sub) return null;
+    if (payload.exp && Math.floor(Date.now() / 1000) > payload.exp) return null;
+    return payload;
+  } catch (_err) {
+    return null;
+  }
+}
+
+function requireAuth(req, res, next) {
+  const authHeader = req.headers.authorization || '';
+  if (!authHeader.startsWith('Bearer ')) {
+    return res.status(401).json({ error: 'Autenticação obrigatória (token Bearer em falta).' });
+  }
+  const decoded = verifyJwt(authHeader.slice(7).trim());
+  if (!decoded) {
+    return res.status(401).json({ error: 'Sessão inválida ou expirada. Inicia sessão novamente.' });
+  }
+  req.auth = decoded;
+  next();
+}
+
+function handleServerError(res, context, err) {
+  console.error(`[social-service] ${context}:`, err.message);
+  return res.status(500).json({ error: 'Erro interno no serviço social.' });
+}
+
+// Comunicação inter-serviço autenticada com X-Internal-Secret e timeout curto
 async function syncRecipeMetricsBestEffort(recipeId) {
   try {
     const [likesRes, commentsRes, ratingRes] = await Promise.all([
@@ -36,7 +92,10 @@ async function syncRecipeMetricsBestEffort(recipeId) {
     const timer = setTimeout(() => controller.abort(), 2000);
     await fetch(`${RECIPE_SERVICE_URL}/api/recipes/${encodeURIComponent(recipeId)}/metrics`, {
       method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Internal-Secret': INTERNAL_API_SECRET,
+      },
       body: JSON.stringify(payload),
       signal: controller.signal,
     });
@@ -76,18 +135,18 @@ app.get(['/health', '/api/social/health'], async (_req, res) => {
     await pool.query('SELECT 1');
     res.json({ status: 'ok', service: 'social-service' });
   } catch (err) {
-    res.status(503).json({ status: 'degraded', service: 'social-service', error: err.message });
+    console.error('[social-service] healthcheck degraded:', err.message);
+    res.status(503).json({ status: 'degraded', service: 'social-service' });
   }
 });
 
 // ==========================================
-// 1. LIKES POR UTILIZADOR
+// 1. LIKES POR UTILIZADOR (PROTEGIDO JWT)
 // ==========================================
-app.post('/api/social/recipes/:id/like', async (req, res) => {
+app.post('/api/social/recipes/:id/like', requireAuth, async (req, res) => {
   try {
     const recipeId = req.params.id;
-    const userId = (req.body.userId || '').trim();
-    if (!userId) return res.status(400).json({ error: 'userId é obrigatório.' });
+    const userId = req.auth.sub;
 
     const existing = await pool.query(
       'SELECT 1 FROM recipe_likes WHERE recipe_id = $1 AND user_id = $2',
@@ -115,19 +174,19 @@ app.post('/api/social/recipes/:id/like', async (req, res) => {
     await syncRecipeMetricsBestEffort(recipeId);
     res.json({ recipeId, isLiked, likesCount });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return handleServerError(res, 'toggleLike', err);
   }
 });
 
 app.get('/api/social/users/:userId/likes', async (req, res) => {
   try {
     const { rows } = await pool.query(
-      'SELECT recipe_id FROM recipe_likes WHERE user_id = $1 ORDER BY created_at DESC',
+      'SELECT recipe_id FROM recipe_likes WHERE user_id = $1',
       [req.params.userId]
     );
     res.json(rows.map((r) => r.recipe_id));
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return handleServerError(res, 'getUserLikes', err);
   }
 });
 
@@ -137,7 +196,7 @@ app.get('/api/social/users/:userId/likes', async (req, res) => {
 app.get('/api/social/recipes/:id/comments', async (req, res) => {
   try {
     const { rows } = await pool.query(
-      'SELECT * FROM comments WHERE recipe_id = $1 ORDER BY created_at DESC',
+      'SELECT * FROM comments WHERE recipe_id = $1 ORDER BY created_at DESC LIMIT 200',
       [req.params.id]
     );
     res.json(
@@ -154,19 +213,21 @@ app.get('/api/social/recipes/:id/comments', async (req, res) => {
       }))
     );
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return handleServerError(res, 'getComments', err);
   }
 });
 
-app.post('/api/social/recipes/:id/comments', async (req, res) => {
+app.post('/api/social/recipes/:id/comments', requireAuth, async (req, res) => {
   try {
     const recipeId = req.params.id;
     const c = req.body;
-    const text = (c.text || '').trim();
+    const text = (c.text || '').trim().slice(0, 1000);
     if (!text) return res.status(400).json({ error: 'O texto do comentário é obrigatório.' });
 
-    const id = c.id || `com_${Date.now()}`;
-    const createdAt = c.createdAt || Date.now();
+    const authorId = req.auth.sub;
+    const authorUsername = req.auth.username || c.authorUsername || authorId;
+    const id = `com_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
+    const createdAt = Date.now();
     const rating =
       c.rating !== null && c.rating !== undefined
         ? Math.max(0, Math.min(5, parseInt(c.rating, 10)))
@@ -179,9 +240,9 @@ app.post('/api/social/recipes/:id/comments', async (req, res) => {
       [
         id,
         recipeId,
-        c.authorId || 'user_1',
-        c.authorName || 'Chef Bruno',
-        c.authorUsername || c.authorId || 'chef_bruno',
+        authorId,
+        String(c.authorName || authorUsername).slice(0, 80),
+        authorUsername,
         c.authorAvatarUrl || null,
         text,
         rating,
@@ -189,12 +250,12 @@ app.post('/api/social/recipes/:id/comments', async (req, res) => {
       ]
     );
 
-    if (rating !== null && c.authorId) {
+    if (rating !== null) {
       await pool.query(
         `INSERT INTO recipe_ratings (recipe_id, user_id, stars, updated_at)
          VALUES ($1, $2, $3, $4)
          ON CONFLICT (recipe_id, user_id) DO UPDATE SET stars = EXCLUDED.stars, updated_at = EXCLUDED.updated_at`,
-        [recipeId, c.authorId, rating, createdAt]
+        [recipeId, authorId, rating, createdAt]
       );
     }
 
@@ -213,21 +274,21 @@ app.post('/api/social/recipes/:id/comments', async (req, res) => {
       createdAt: parseInt(saved.created_at, 10),
     });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return handleServerError(res, 'postComment', err);
   }
 });
 
 // ==========================================
-// 3. AVALIAÇÕES (0 A 5 ESTRELAS)
+// 3. AVALIAÇÕES (0 A 5 ESTRELAS — PROTEGIDO JWT)
 // ==========================================
-app.post('/api/social/recipes/:id/rating', async (req, res) => {
+app.post('/api/social/recipes/:id/rating', requireAuth, async (req, res) => {
   try {
     const recipeId = req.params.id;
-    const userId = (req.body.userId || '').trim();
+    const userId = req.auth.sub;
     const rawStars = parseInt(req.body.stars, 10);
 
-    if (!userId || Number.isNaN(rawStars) || rawStars < 0 || rawStars > 5) {
-      return res.status(400).json({ error: 'userId e stars (0 a 5) são obrigatórios.' });
+    if (Number.isNaN(rawStars) || rawStars < 0 || rawStars > 5) {
+      return res.status(400).json({ error: 'stars (0 a 5) é obrigatório.' });
     }
 
     await pool.query(
@@ -253,7 +314,7 @@ app.post('/api/social/recipes/:id/rating', async (req, res) => {
       ratingsCount,
     });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return handleServerError(res, 'rateRecipe', err);
   }
 });
 
@@ -269,15 +330,18 @@ app.get('/api/social/users/:userId/ratings', async (req, res) => {
     });
     res.json(map);
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return handleServerError(res, 'getUserRatings', err);
   }
 });
 
 // ==========================================
-// 4. LISTAS DE FAVORITOS PERSONALIZADAS
+// 4. LISTAS DE FAVORITOS PERSONALIZADAS (PROTEGIDAS CONTRA IDOR)
 // ==========================================
-app.get('/api/social/users/:userId/lists', async (req, res) => {
+app.get('/api/social/users/:userId/lists', requireAuth, async (req, res) => {
   try {
+    if (req.auth.sub !== req.params.userId) {
+      return res.status(403).json({ error: 'Não tens permissão para consultar listas privadas de outro utilizador.' });
+    }
     const listsRes = await pool.query(
       'SELECT * FROM favorite_lists WHERE user_id = $1 ORDER BY created_at ASC',
       [req.params.userId]
@@ -306,17 +370,20 @@ app.get('/api/social/users/:userId/lists', async (req, res) => {
       }))
     );
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return handleServerError(res, 'getFavoriteLists', err);
   }
 });
 
-app.post('/api/social/users/:userId/lists', async (req, res) => {
+app.post('/api/social/users/:userId/lists', requireAuth, async (req, res) => {
   try {
     const userId = req.params.userId;
-    const name = (req.body.name || '').trim();
+    if (req.auth.sub !== userId) {
+      return res.status(403).json({ error: 'Operação não autorizada.' });
+    }
+    const name = (req.body.name || '').trim().slice(0, 60);
     if (!name) return res.status(400).json({ error: 'Nome da lista é obrigatório.' });
 
-    const id = `list_${Date.now()}`;
+    const id = `list_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
     const createdAt = Date.now();
     const { rows } = await pool.query(
       `INSERT INTO favorite_lists (id, user_id, name, created_at)
@@ -335,24 +402,35 @@ app.post('/api/social/users/:userId/lists', async (req, res) => {
       createdAt: parseInt(saved.created_at, 10),
     });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return handleServerError(res, 'createFavoriteList', err);
   }
 });
 
-app.delete('/api/social/lists/:listId', async (req, res) => {
+app.delete('/api/social/lists/:listId', requireAuth, async (req, res) => {
   try {
+    const ownerRes = await pool.query('SELECT user_id FROM favorite_lists WHERE id = $1', [req.params.listId]);
+    if (ownerRes.rows.length === 0) return res.status(404).json({ error: 'Lista não encontrada.' });
+    if (ownerRes.rows[0].user_id !== req.auth.sub) {
+      return res.status(403).json({ error: 'Não tens permissão para apagar esta lista.' });
+    }
     await pool.query('DELETE FROM favorite_lists WHERE id = $1', [req.params.listId]);
     res.json({ deleted: true, id: req.params.listId });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return handleServerError(res, 'deleteFavoriteList', err);
   }
 });
 
-app.post('/api/social/lists/:listId/recipes', async (req, res) => {
+app.post('/api/social/lists/:listId/recipes', requireAuth, async (req, res) => {
   try {
     const listId = req.params.listId;
     const recipeId = (req.body.recipeId || '').trim();
     if (!recipeId) return res.status(400).json({ error: 'recipeId é obrigatório.' });
+
+    const ownerRes = await pool.query('SELECT user_id FROM favorite_lists WHERE id = $1', [listId]);
+    if (ownerRes.rows.length === 0) return res.status(404).json({ error: 'Lista não encontrada.' });
+    if (ownerRes.rows[0].user_id !== req.auth.sub) {
+      return res.status(403).json({ error: 'Não tens permissão para alterar esta lista.' });
+    }
 
     await pool.query(
       `INSERT INTO favorite_list_items (list_id, recipe_id, added_at)
@@ -362,36 +440,45 @@ app.post('/api/social/lists/:listId/recipes', async (req, res) => {
     );
     res.status(201).json({ listId, recipeId, added: true });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return handleServerError(res, 'addRecipeToList', err);
   }
 });
 
-app.delete('/api/social/lists/:listId/recipes/:recipeId', async (req, res) => {
+app.delete('/api/social/lists/:listId/recipes/:recipeId', requireAuth, async (req, res) => {
   try {
+    const ownerRes = await pool.query('SELECT user_id FROM favorite_lists WHERE id = $1', [req.params.listId]);
+    if (ownerRes.rows.length === 0) return res.status(404).json({ error: 'Lista não encontrada.' });
+    if (ownerRes.rows[0].user_id !== req.auth.sub) {
+      return res.status(403).json({ error: 'Não tens permissão para alterar esta lista.' });
+    }
+
     await pool.query(
       'DELETE FROM favorite_list_items WHERE list_id = $1 AND recipe_id = $2',
       [req.params.listId, req.params.recipeId]
     );
     res.json({ listId: req.params.listId, recipeId: req.params.recipeId, removed: true });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return handleServerError(res, 'removeRecipeFromList', err);
   }
 });
 
 // ==========================================
-// 5. PARTILHAS DIRETAS & MENSAGENS
+// 5. PARTILHAS DIRETAS & MENSAGENS (PROTEGIDAS CONTRA IDOR)
 // ==========================================
-app.post('/api/social/messages', async (req, res) => {
+app.post('/api/social/messages', requireAuth, async (req, res) => {
   try {
     const m = req.body;
-    if (!m.senderId || !m.recipientId) {
-      return res.status(400).json({ error: 'senderId e recipientId são obrigatórios.' });
+    const senderId = req.auth.sub;
+    const senderUsername = req.auth.username || m.senderUsername || senderId;
+
+    if (!m.recipientId) {
+      return res.status(400).json({ error: 'recipientId é obrigatório.' });
     }
     if (!m.recipeId && !(m.text || '').trim()) {
       return res.status(400).json({ error: 'Indica uma receita para partilhar ou uma mensagem.' });
     }
 
-    const id = `msg_${Date.now()}`;
+    const id = `msg_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
     const createdAt = Date.now();
     const { rows } = await pool.query(
       `INSERT INTO direct_messages (id, sender_id, sender_name, sender_username, recipient_id, recipe_id, recipe_title, text, is_read, created_at)
@@ -399,13 +486,13 @@ app.post('/api/social/messages', async (req, res) => {
        RETURNING *`,
       [
         id,
-        m.senderId,
-        m.senderName || 'Chef CookTok',
-        m.senderUsername || m.senderId,
-        m.recipientId,
+        senderId,
+        String(m.senderName || senderUsername).slice(0, 80),
+        senderUsername,
+        String(m.recipientId).trim(),
         m.recipeId || null,
-        m.recipeTitle || null,
-        (m.text || '').trim(),
+        m.recipeTitle ? String(m.recipeTitle).slice(0, 140) : null,
+        (m.text || '').trim().slice(0, 1000),
         createdAt,
       ]
     );
@@ -424,13 +511,16 @@ app.post('/api/social/messages', async (req, res) => {
       createdAt: parseInt(saved.created_at, 10),
     });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return handleServerError(res, 'sendMessage', err);
   }
 });
 
-app.get('/api/social/users/:userId/messages', async (req, res) => {
+app.get('/api/social/users/:userId/messages', requireAuth, async (req, res) => {
   try {
     const userId = req.params.userId;
+    if (req.auth.sub !== userId) {
+      return res.status(403).json({ error: 'Não tens permissão para ler mensagens privadas de outro utilizador.' });
+    }
     const since = req.query.since ? parseInt(req.query.since, 10) : null;
 
     let query = `
@@ -440,7 +530,7 @@ app.get('/api/social/users/:userId/messages', async (req, res) => {
     const params = [userId];
     if (since && !Number.isNaN(since)) {
       params.push(since);
-      query += ` AND created_at > $2`;
+      query += ' AND created_at > $2';
     }
     query += ' ORDER BY created_at DESC LIMIT 100';
 
@@ -460,7 +550,7 @@ app.get('/api/social/users/:userId/messages', async (req, res) => {
       }))
     );
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return handleServerError(res, 'getMessages', err);
   }
 });
 
@@ -521,10 +611,10 @@ app.get('/api/social/users/:userId/stats', async (req, res) => {
       degraded: summary.degraded,
     });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return handleServerError(res, 'getCreatorStats', err);
   }
 });
 
 app.listen(8080, () => {
-  console.log('Social Service a correr no porto 8080');
+  console.log('Social Service (JWT + Internal Secret secured) a correr no porto 8080');
 });

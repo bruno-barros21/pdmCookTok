@@ -1,10 +1,15 @@
 const express = require('express');
 const cors = require('cors');
+const crypto = require('crypto');
 const { Pool } = require('pg');
 
 const app = express();
+app.disable('x-powered-by');
 app.use(cors());
-app.use(express.json());
+app.use(express.json({ limit: '512kb' }));
+
+const JWT_SECRET = process.env.JWT_SECRET || 'cooktok_jwt_hmac_sha256_secret_key_2026';
+const INTERNAL_API_SECRET = process.env.INTERNAL_API_SECRET || 'cooktok_internal_mesh_secret_2026';
 
 const pool = new Pool({
   host: process.env.DB_HOST || 'recipes-db',
@@ -13,6 +18,68 @@ const pool = new Pool({
   database: process.env.DB_NAME || 'cooktok_recipes_db',
   port: parseInt(process.env.DB_PORT || '5432', 10),
 });
+
+function fromBase64Url(str) {
+  const normalized = str.replace(/-/g, '+').replace(/_/g, '/');
+  const padded = normalized + '='.repeat((4 - (normalized.length % 4)) % 4);
+  return Buffer.from(padded, 'base64');
+}
+
+function verifyJwt(token) {
+  if (!token || typeof token !== 'string') return null;
+  const parts = token.split('.');
+  if (parts.length !== 3) return null;
+  const [headerB64, payloadB64, sigB64] = parts;
+  const signingInput = `${headerB64}.${payloadB64}`;
+  const expectedSig = crypto
+    .createHmac('sha256', JWT_SECRET)
+    .update(signingInput)
+    .digest('base64')
+    .replace(/=/g, '')
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_');
+  const actualBuf = Buffer.from(sigB64);
+  const expectedBuf = Buffer.from(expectedSig);
+  if (actualBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(actualBuf, expectedBuf)) {
+    return null;
+  }
+  try {
+    const payload = JSON.parse(fromBase64Url(payloadB64).toString('utf8'));
+    if (!payload || !payload.sub) return null;
+    if (payload.exp && Math.floor(Date.now() / 1000) > payload.exp) return null;
+    return payload;
+  } catch (_err) {
+    return null;
+  }
+}
+
+function requireAuth(req, res, next) {
+  const authHeader = req.headers.authorization || '';
+  if (!authHeader.startsWith('Bearer ')) {
+    return res.status(401).json({ error: 'Autenticação obrigatória (token Bearer em falta).' });
+  }
+  const decoded = verifyJwt(authHeader.slice(7).trim());
+  if (!decoded) {
+    return res.status(401).json({ error: 'Sessão inválida ou expirada. Inicia sessão novamente.' });
+  }
+  req.auth = decoded;
+  next();
+}
+
+function requireInternalSecret(req, res, next) {
+  const provided = (req.headers['x-internal-secret'] || '').toString();
+  const a = Buffer.from(provided);
+  const b = Buffer.from(INTERNAL_API_SECRET);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+    return res.status(403).json({ error: 'Acesso restrito à comunicação interna entre serviços.' });
+  }
+  next();
+}
+
+function handleServerError(res, context, err) {
+  console.error(`[recipe-service] ${context}:`, err.message);
+  return res.status(500).json({ error: 'Erro interno no serviço de receitas.' });
+}
 
 const mapRecipeRow = (row) => ({
   id: row.id,
@@ -49,11 +116,12 @@ app.get(['/health', '/api/recipes/health'], async (_req, res) => {
     await pool.query('SELECT 1');
     res.json({ status: 'ok', service: 'recipe-service' });
   } catch (err) {
-    res.status(503).json({ status: 'degraded', service: 'recipe-service', error: err.message });
+    console.error('[recipe-service] healthcheck degraded:', err.message);
+    res.status(503).json({ status: 'degraded', service: 'recipe-service' });
   }
 });
 
-// 1. GET /api/recipes/feed?filter=recent|popular|rating|views&category=...&authorId=...&since=...
+// 1. GET /api/recipes/feed
 app.get('/api/recipes/feed', async (req, res) => {
   try {
     const filter = (req.query.filter || 'recent').toString();
@@ -84,21 +152,21 @@ app.get('/api/recipes/feed', async (req, res) => {
 
     const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
     const { rows } = await pool.query(
-      `SELECT * FROM recipes ${whereClause} ORDER BY ${orderBy}`,
+      `SELECT * FROM recipes ${whereClause} ORDER BY ${orderBy} LIMIT 200`,
       params
     );
     res.json(rows.map(mapRecipeRow));
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return handleServerError(res, 'feed', err);
   }
 });
 
-// 2. GET /api/recipes/author/:authorId/summary (Usado pelo social-service para estatísticas)
+// 2. GET /api/recipes/author/:authorId/summary
 app.get('/api/recipes/author/:authorId/summary', async (req, res) => {
   try {
     const authorId = req.params.authorId;
     const { rows } = await pool.query(
-      `SELECT id, views_count, likes_count, comments_count FROM recipes WHERE author_id = $1`,
+      'SELECT id, views_count, likes_count, comments_count FROM recipes WHERE author_id = $1',
       [authorId]
     );
     const recipeIds = rows.map((r) => r.id);
@@ -115,7 +183,7 @@ app.get('/api/recipes/author/:authorId/summary', async (req, res) => {
       totalComments,
     });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return handleServerError(res, 'authorSummary', err);
   }
 });
 
@@ -123,23 +191,31 @@ app.get('/api/recipes/author/:authorId/summary', async (req, res) => {
 app.get('/api/recipes/:id', async (req, res) => {
   try {
     const { rows } = await pool.query('SELECT * FROM recipes WHERE id = $1', [req.params.id]);
-    if (rows.length === 0) return res.status(404).json({ error: 'Recipe not found' });
+    if (rows.length === 0) return res.status(404).json({ error: 'Receita não encontrada.' });
     res.json(mapRecipeRow(rows[0]));
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return handleServerError(res, 'getRecipe', err);
   }
 });
 
-// 4. POST /api/recipes (Criar nova receita)
-app.post('/api/recipes', async (req, res) => {
+// 4. POST /api/recipes (PROTEGIDO JWT — impede spoofing de autor)
+app.post('/api/recipes', requireAuth, async (req, res) => {
   try {
     const r = req.body;
     if (!r.title || !String(r.title).trim()) {
       return res.status(400).json({ error: 'Título da receita é obrigatório.' });
     }
 
+    const authenticatedUserId = req.auth.sub;
+    const authenticatedUsername = req.auth.username || r.authorUsername || authenticatedUserId;
     const id = r.id || `rec_${Date.now()}`;
-    const createdAt = r.createdAt || Date.now();
+    const createdAt = Date.now();
+
+    // Se já existir uma receita com este ID pertencente a outro autor, rejeita overwrite
+    const existing = await pool.query('SELECT author_id FROM recipes WHERE id = $1', [id]);
+    if (existing.rows.length > 0 && existing.rows[0].author_id !== authenticatedUserId) {
+      return res.status(403).json({ error: 'Não tens permissão para sobrescrever esta receita.' });
+    }
 
     const query = `
       INSERT INTO recipes (
@@ -149,7 +225,7 @@ app.post('/api/recipes', async (req, res) => {
         views_count, likes_count, comments_count, average_rating, ratings_count, created_at
       ) VALUES (
         $1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11::jsonb, $12, $13, $14,
-        $15, $16, $17, $18, $19, $20, $21, $22, $23, $24
+        $15, $16, $17, $18, 0, 0, 0, 0.0, 0, $19
       )
       ON CONFLICT (id) DO UPDATE SET
         title = EXCLUDED.title,
@@ -162,39 +238,34 @@ app.post('/api/recipes', async (req, res) => {
 
     const values = [
       id,
-      String(r.title).trim(),
-      r.description || '',
+      String(r.title).trim().slice(0, 140),
+      String(r.description || '').slice(0, 2000),
       r.category || 'Prato Principal',
-      r.authorId || 'user_1',
-      r.authorName || 'Chef Bruno',
-      r.authorUsername || r.authorId || 'chef_bruno',
+      authenticatedUserId,
+      String(r.authorName || authenticatedUsername).slice(0, 80),
+      authenticatedUsername,
       r.videoUrl || null,
       r.photoUrl || null,
-      JSON.stringify(r.ingredients || []),
-      JSON.stringify(r.steps || []),
-      parseInt(r.durationMinutes, 10) || 0,
-      parseInt(r.portions, 10) || 1,
+      JSON.stringify(Array.isArray(r.ingredients) ? r.ingredients : []),
+      JSON.stringify(Array.isArray(r.steps) ? r.steps : []),
+      Math.max(0, parseInt(r.durationMinutes, 10) || 0),
+      Math.max(1, parseInt(r.portions, 10) || 1),
       r.difficulty || 'MEDIUM',
       r.curiosities || null,
       r.locationName || null,
       r.latitude !== undefined ? r.latitude : null,
       r.longitude !== undefined ? r.longitude : null,
-      parseInt(r.viewsCount, 10) || 0,
-      parseInt(r.likesCount, 10) || 0,
-      parseInt(r.commentsCount, 10) || 0,
-      parseFloat(r.averageRating) || 0.0,
-      parseInt(r.ratingsCount, 10) || 0,
       createdAt,
     ];
 
     const { rows } = await pool.query(query, values);
     res.status(201).json(mapRecipeRow(rows[0]));
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return handleServerError(res, 'createRecipe', err);
   }
 });
 
-// 5. POST /api/recipes/search (Pesquisa por texto + Inventário inclusivo + Filtros)
+// 5. POST /api/recipes/search
 app.post('/api/recipes/search', async (req, res) => {
   try {
     const queryText = (req.body.query || '').toString().toLowerCase().trim();
@@ -204,7 +275,7 @@ app.post('/api/recipes/search', async (req, res) => {
     const categories = (req.body.categories || []).map((c) => String(c).toLowerCase());
     const sortBy = (req.body.sortBy || 'recent').toString();
 
-    const { rows } = await pool.query('SELECT * FROM recipes ORDER BY created_at DESC');
+    const { rows } = await pool.query('SELECT * FROM recipes ORDER BY created_at DESC LIMIT 300');
     const allRecipes = rows.map(mapRecipeRow);
 
     const diffLabelMap = { easy: 'fácil', medium: 'média', hard: 'difícil' };
@@ -249,26 +320,26 @@ app.post('/api/recipes/search', async (req, res) => {
 
     res.json(filtered);
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return handleServerError(res, 'searchRecipes', err);
   }
 });
 
-// 6. POST /api/recipes/:id/view (Incrementa visualizações reais)
+// 6. POST /api/recipes/:id/view
 app.post('/api/recipes/:id/view', async (req, res) => {
   try {
     const { rows } = await pool.query(
       'UPDATE recipes SET views_count = views_count + 1 WHERE id = $1 RETURNING *',
       [req.params.id]
     );
-    if (rows.length === 0) return res.status(404).json({ error: 'Recipe not found' });
+    if (rows.length === 0) return res.status(404).json({ error: 'Receita não encontrada.' });
     res.json(mapRecipeRow(rows[0]));
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return handleServerError(res, 'registerView', err);
   }
 });
 
-// 7. PATCH /api/recipes/:id/metrics (Sincronização de métricas vinda do social-service)
-app.patch('/api/recipes/:id/metrics', async (req, res) => {
+// 7. PATCH /api/recipes/:id/metrics (PROTEGIDO POR X-Internal-Secret + Bloqueado no Nginx externo)
+app.patch('/api/recipes/:id/metrics', requireInternalSecret, async (req, res) => {
   try {
     const { likesCount, commentsCount, averageRating, ratingsCount } = req.body;
     const { rows } = await pool.query(
@@ -287,13 +358,13 @@ app.patch('/api/recipes/:id/metrics', async (req, res) => {
         req.params.id,
       ]
     );
-    if (rows.length === 0) return res.status(404).json({ error: 'Recipe not found' });
+    if (rows.length === 0) return res.status(404).json({ error: 'Receita não encontrada.' });
     res.json(mapRecipeRow(rows[0]));
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return handleServerError(res, 'patchMetrics', err);
   }
 });
 
 app.listen(8080, () => {
-  console.log('Recipe Service a correr no porto 8080');
+  console.log('Recipe Service (JWT + Internal Secret secured) a correr no porto 8080');
 });
