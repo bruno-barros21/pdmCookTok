@@ -554,6 +554,59 @@ app.get('/api/social/users/:userId/messages', requireAuth, async (req, res) => {
   }
 });
 
+// 5b. GET /api/social/conversations/:peerId/messages (Histórico cronológico de uma conversa específica)
+app.get('/api/social/conversations/:peerId/messages', requireAuth, async (req, res) => {
+  try {
+    const me = req.auth.sub;
+    const peerId = (req.params.peerId || '').trim();
+    if (!peerId) return res.status(400).json({ error: 'peerId é obrigatório.' });
+
+    const { rows } = await pool.query(
+      `SELECT * FROM direct_messages
+       WHERE (sender_id = $1 AND recipient_id = $2)
+          OR (sender_id = $2 AND recipient_id = $1)
+       ORDER BY created_at ASC
+       LIMIT 200`,
+      [me, peerId]
+    );
+    res.json(
+      rows.map((m) => ({
+        id: m.id,
+        senderId: m.sender_id,
+        senderName: m.sender_name,
+        senderUsername: m.sender_username,
+        recipientId: m.recipient_id,
+        recipeId: m.recipe_id,
+        recipeTitle: m.recipe_title,
+        text: m.text,
+        isRead: m.is_read,
+        createdAt: parseInt(m.created_at, 10),
+      }))
+    );
+  } catch (err) {
+    return handleServerError(res, 'getConversationMessages', err);
+  }
+});
+
+// 5c. PATCH /api/social/conversations/:peerId/read (Marca mensagens recebidas deste amigo como lidas)
+app.patch('/api/social/conversations/:peerId/read', requireAuth, async (req, res) => {
+  try {
+    const me = req.auth.sub;
+    const peerId = (req.params.peerId || '').trim();
+    if (!peerId) return res.status(400).json({ error: 'peerId é obrigatório.' });
+
+    const result = await pool.query(
+      `UPDATE direct_messages
+       SET is_read = true
+       WHERE sender_id = $1 AND recipient_id = $2 AND is_read = false`,
+      [peerId, me]
+    );
+    res.json({ updated: result.rowCount || 0 });
+  } catch (err) {
+    return handleServerError(res, 'markConversationRead', err);
+  }
+});
+
 // ==========================================
 // 6. ESTATÍSTICAS DO CRIADOR (DASHBOARD + HISTOGRAMA 0..5)
 // ==========================================

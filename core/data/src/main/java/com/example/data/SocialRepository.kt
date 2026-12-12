@@ -60,6 +60,8 @@ interface SocialRepository {
         text: String = ""
     ): Result<DirectMessage>
     suspend fun getMessages(userId: String, since: Long? = null): Result<List<DirectMessage>>
+    suspend fun getConversationMessages(peerId: String): Result<List<DirectMessage>> = Result.success(emptyList())
+    suspend fun markConversationRead(peerId: String): Result<Unit> = Result.success(Unit)
     suspend fun getCreatorStats(userId: String, fallbackRecipeIds: List<String> = emptyList()): Result<UserDashboardStats>
 }
 
@@ -202,6 +204,14 @@ class NetworkSocialRepository @Inject constructor(
 
     override suspend fun getMessages(userId: String, since: Long?): Result<List<DirectMessage>> = runCatching {
         cookTokApi.fetchDirectMessages(userId = userId, since = since).map { it.toDomain() }
+    }
+
+    override suspend fun getConversationMessages(peerId: String): Result<List<DirectMessage>> = runCatching {
+        cookTokApi.fetchConversationMessages(peerId = peerId).map { it.toDomain() }
+    }
+
+    override suspend fun markConversationRead(peerId: String): Result<Unit> = runCatching {
+        cookTokApi.markConversationRead(peerId = peerId)
     }
 
     override suspend fun getCreatorStats(

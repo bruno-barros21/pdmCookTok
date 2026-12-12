@@ -18,10 +18,12 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AddCircleOutline
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.rounded.AddCircle
+import androidx.compose.material.icons.rounded.ChatBubble
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Search
@@ -42,6 +44,8 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.example.chat.ChatListScreen
+import com.example.chat.ChatThreadScreen
 import com.example.cooktok.auth.AuthScreen
 import com.example.cooktok.ui.theme.CookTokEmerald
 import com.example.cooktok.ui.theme.CookTokTheme
@@ -65,11 +69,13 @@ private enum class CookTokDestination(
     FEED("feed", "Home", Icons.Rounded.Home, Icons.Outlined.Home),
     SEARCH("search", "Pesquisar", Icons.Rounded.Search, Icons.Outlined.Search),
     CREATION("creation", "Criar", Icons.Rounded.AddCircle, Icons.Outlined.AddCircleOutline),
+    CHAT("chat", "Conversas", Icons.Rounded.ChatBubble, Icons.Outlined.ChatBubbleOutline),
     PROFILE("profile", "Perfil", Icons.Rounded.Person, Icons.Outlined.Person)
 }
 
 private const val ROUTE_AUTH = "auth"
 private const val ROUTE_USER_PROFILE = "user_profile/{userId}"
+private const val ROUTE_CHAT_THREAD = "chat/{friendId}"
 
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
@@ -166,6 +172,14 @@ private fun CookTokAppRoot(
         }
     }
 
+    fun openChatWithFriend(friendId: String) {
+        val cleanId = friendId.trim()
+        if (cleanId.isBlank()) return
+        navController.navigate("chat/${Uri.encode(cleanId)}") {
+            launchSingleTop = true
+        }
+    }
+
     // Quando o utilizador toca numa notificação, leva-o ao Feed focado nessa receita
     LaunchedEffect(notificationRecipeId) {
         if (notificationRecipeId != null) {
@@ -184,7 +198,8 @@ private fun CookTokAppRoot(
     val showBottomBar =
         currentRoute != CookTokDestination.CREATION.route &&
             currentRoute != ROUTE_AUTH &&
-            currentRoute?.startsWith("user_profile") != true
+            currentRoute?.startsWith("user_profile") != true &&
+            currentRoute?.startsWith("chat/") != true
     val isDarkFeedBackdrop = currentRoute == CookTokDestination.FEED.route
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -230,11 +245,30 @@ private fun CookTokAppRoot(
                 )
             }
 
+            composable(CookTokDestination.CHAT.route) {
+                ChatListScreen(
+                    onNavigateToAuth = navigateToAuth,
+                    onOpenConversation = { friendId -> openChatWithFriend(friendId) }
+                )
+            }
+
+            composable(
+                route = ROUTE_CHAT_THREAD,
+                arguments = listOf(navArgument("friendId") { type = NavType.StringType })
+            ) {
+                ChatThreadScreen(
+                    onNavigateBack = { navController.popBackStack() },
+                    onOpenUserProfile = { userId -> openUserProfile(userId) },
+                    onOpenRecipeInFeed = { recipeId -> openRecipeInFeed(recipeId) }
+                )
+            }
+
             composable(CookTokDestination.PROFILE.route) {
                 ProfileScreen(
                     onNavigateToAuth = navigateToAuth,
                     onOpenRecipeInFeed = { recipeId -> openRecipeInFeed(recipeId) },
-                    onOpenUserProfile = { userId -> openUserProfile(userId) }
+                    onOpenUserProfile = { userId -> openUserProfile(userId) },
+                    onOpenChatWithFriend = { friendId -> openChatWithFriend(friendId) }
                 )
             }
 

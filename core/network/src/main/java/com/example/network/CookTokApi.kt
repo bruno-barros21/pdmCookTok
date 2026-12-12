@@ -6,6 +6,7 @@ import retrofit2.http.Body
 import retrofit2.http.DELETE
 import retrofit2.http.GET
 import retrofit2.http.Multipart
+import retrofit2.http.PATCH
 import retrofit2.http.POST
 import retrofit2.http.PUT
 import retrofit2.http.Part
@@ -157,6 +158,16 @@ interface CookTokApi {
         @Path("userId") userId: String,
         @Query("since") since: Long? = null
     ): List<DirectMessageDto>
+
+    @GET("api/social/conversations/{peerId}/messages")
+    suspend fun fetchConversationMessages(
+        @Path("peerId") peerId: String
+    ): List<DirectMessageDto>
+
+    @PATCH("api/social/conversations/{peerId}/read")
+    suspend fun markConversationRead(
+        @Path("peerId") peerId: String
+    )
 
     @GET("api/social/users/{userId}/stats")
     suspend fun fetchUserStats(

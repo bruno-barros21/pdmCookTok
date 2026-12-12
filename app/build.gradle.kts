@@ -43,6 +43,7 @@ dependencies {
     implementation(project(":feature:search"))
     implementation(project(":feature:creation"))
     implementation(project(":feature:profile"))
+    implementation(project(":feature:chat"))
     // Módulos Core
     implementation(project(":core:model"))
     implementation(project(":core:data"))

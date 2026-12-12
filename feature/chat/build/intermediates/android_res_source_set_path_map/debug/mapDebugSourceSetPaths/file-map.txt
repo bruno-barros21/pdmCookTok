@@ -1,0 +1,9 @@
+com.example.chat-pngs-0 C:\Users\HP\AndroidStudioProjects\CookTok\feature\chat\build\generated\res\pngs\debug
+com.example.chat-updated_navigation_xml-1 C:\Users\HP\AndroidStudioProjects\CookTok\feature\chat\build\generated\updated_navigation_xml\debug
+com.example.chat-mergeDebugResources-2 C:\Users\HP\AndroidStudioProjects\CookTok\feature\chat\build\intermediates\incremental\debug\mergeDebugResources\merged.dir
+com.example.chat-mergeDebugResources-3 C:\Users\HP\AndroidStudioProjects\CookTok\feature\chat\build\intermediates\incremental\debug\mergeDebugResources\stripped.dir
+com.example.chat-debug-4 C:\Users\HP\AndroidStudioProjects\CookTok\feature\chat\build\intermediates\merged_res\debug\mergeDebugResources
+com.example.chat-debug-5 C:\Users\HP\AndroidStudioProjects\CookTok\feature\chat\build\intermediates\packaged_res\debug\packageDebugResources
+com.example.chat-debug-6 C:\Users\HP\AndroidStudioProjects\CookTok\feature\chat\src\debug\res
+com.example.chat-main-7 C:\Users\HP\AndroidStudioProjects\CookTok\feature\chat\src\main\res
+gradleHome-0 C:\Users\HP\.gradle

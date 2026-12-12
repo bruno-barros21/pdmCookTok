@@ -47,7 +47,8 @@ fun ProfileScreen(
     viewModel: ProfileViewModel = hiltViewModel(),
     onNavigateToAuth: () -> Unit = {},
     onOpenRecipeInFeed: (String) -> Unit = {},
-    onOpenUserProfile: (String) -> Unit = {}
+    onOpenUserProfile: (String) -> Unit = {},
+    onOpenChatWithFriend: (String) -> Unit = {}
 ) {
     val state by viewModel.uiState.collectAsState()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -172,31 +173,27 @@ fun ProfileScreen(
                 )
             }
 
-            // 2. Separadores Principais: Receitas | Favoritos | Amigos | Inbox
+            // 2. Separadores Principais: Receitas | Favoritos | Amigos (Conversas movidas para a 5.ª página!)
+            val safeSelectedTab = state.selectedTab.coerceIn(0, 2)
             item {
                 PrimaryTabRow(
-                    selectedTabIndex = state.selectedTab,
+                    selectedTabIndex = safeSelectedTab,
                     containerColor = MaterialTheme.colorScheme.background
                 ) {
                     Tab(
-                        selected = state.selectedTab == 0,
+                        selected = safeSelectedTab == 0,
                         onClick = { viewModel.selectTab(0) },
-                        text = { Text("Receitas", fontWeight = if (state.selectedTab == 0) FontWeight.Bold else FontWeight.Normal) }
+                        text = { Text("Receitas", fontWeight = if (safeSelectedTab == 0) FontWeight.Bold else FontWeight.Normal) }
                     )
                     Tab(
-                        selected = state.selectedTab == 1,
+                        selected = safeSelectedTab == 1,
                         onClick = { viewModel.selectTab(1) },
-                        text = { Text("Favoritos", fontWeight = if (state.selectedTab == 1) FontWeight.Bold else FontWeight.Normal) }
+                        text = { Text("Favoritos", fontWeight = if (safeSelectedTab == 1) FontWeight.Bold else FontWeight.Normal) }
                     )
                     Tab(
-                        selected = state.selectedTab == 2,
+                        selected = safeSelectedTab == 2,
                         onClick = { viewModel.selectTab(2) },
-                        text = { Text("Amigos", fontWeight = if (state.selectedTab == 2) FontWeight.Bold else FontWeight.Normal) }
-                    )
-                    Tab(
-                        selected = state.selectedTab == 3,
-                        onClick = { viewModel.selectTab(3) },
-                        text = { Text("Inbox", fontWeight = if (state.selectedTab == 3) FontWeight.Bold else FontWeight.Normal) }
+                        text = { Text("Amigos", fontWeight = if (safeSelectedTab == 2) FontWeight.Bold else FontWeight.Normal) }
                     )
                 }
             }
@@ -206,7 +203,7 @@ fun ProfileScreen(
             }
 
             // 3. Conteúdo dinâmico do separador selecionado
-            when (state.selectedTab) {
+            when (safeSelectedTab) {
                 0 -> {
                     item {
                         CreatorStatsDashboard(stats = state.stats)
@@ -421,87 +418,11 @@ fun ProfileScreen(
                                         )
                                     }
 
-                                    IconButton(onClick = { viewModel.startSharingWithFriend(friend) }) {
+                                    IconButton(onClick = { onOpenChatWithFriend(friend.id) }) {
                                         Icon(
                                             imageVector = Icons.AutoMirrored.Filled.Send,
-                                            contentDescription = "Enviar Mensagem ou Receita",
+                                            contentDescription = "Abrir Conversa com ${friend.displayName}",
                                             tint = Color.White
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                3 -> {
-                    item {
-                        Text(
-                            text = "Partilhas & Mensagens (${state.messages.size})",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-
-                    if (state.messages.isEmpty()) {
-                        item {
-                            EmptySectionPlaceholder(
-                                text = "Sem partilhas ou mensagens ainda. Partilha uma receita com um amigo no Feed ou no separador Amigos!"
-                            )
-                        }
-                    } else {
-                        items(state.messages, key = { it.id }) { msg ->
-                            val isSentByMe = msg.senderId == state.user.id
-                            Card(
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(16.dp),
-                                colors = CardDefaults.cardColors(
-                                    containerColor = if (isSentByMe) {
-                                        MaterialTheme.colorScheme.surfaceVariant
-                                    } else {
-                                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
-                                    }
-                                )
-                            ) {
-                                Column(modifier = Modifier.padding(14.dp)) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Icon(
-                                            imageVector = Icons.Default.MailOutline,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(18.dp),
-                                            tint = ProfileEmerald
-                                        )
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text(
-                                            text = if (isSentByMe) "Enviado por ti" else "De @${msg.senderUsername}",
-                                            style = MaterialTheme.typography.labelLarge,
-                                            fontWeight = FontWeight.Bold,
-                                            modifier = if (!isSentByMe) {
-                                                Modifier
-                                                    .clip(RoundedCornerShape(6.dp))
-                                                    .clickable { onOpenUserProfile(msg.senderId) }
-                                            } else Modifier
-                                        )
-                                    }
-                                    if (!msg.recipeTitle.isNullOrBlank()) {
-                                        Spacer(modifier = Modifier.height(4.dp))
-                                        Text(
-                                            text = "Receita partilhada: ${msg.recipeTitle}",
-                                            style = MaterialTheme.typography.titleSmall,
-                                            color = ProfileEmerald,
-                                            fontWeight = FontWeight.SemiBold,
-                                            modifier = if (!msg.recipeId.isNullOrBlank()) {
-                                                Modifier
-                                                    .clip(RoundedCornerShape(6.dp))
-                                                    .clickable { onOpenRecipeInFeed(msg.recipeId!!) }
-                                            } else Modifier
-                                        )
-                                    }
-                                    if (msg.text.isNotBlank()) {
-                                        Spacer(modifier = Modifier.height(4.dp))
-                                        Text(
-                                            text = msg.text,
-                                            style = MaterialTheme.typography.bodyMedium
                                         )
                                     }
                                 }
