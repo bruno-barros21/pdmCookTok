@@ -30,10 +30,16 @@ const ALLOWED_MIME_TO_EXT = {
   'image/png': '.png',
   'image/webp': '.webp',
   'video/mp4': '.mp4',
+  'video/x-m4v': '.mp4',
   'video/3gpp': '.3gp',
+  'video/3gp': '.3gp',
   'video/quicktime': '.mov',
   'video/webm': '.webm',
 };
+
+function normalizeMimeType(rawMime) {
+  return String(rawMime || '').split(';')[0].trim().toLowerCase();
+}
 
 function fromBase64Url(str) {
   const normalized = str.replace(/-/g, '+').replace(/_/g, '/');
@@ -108,7 +114,13 @@ function hasValidMediaSignature(filePath, mimeType) {
         header.slice(8, 12).toString('ascii') === 'WEBP'
       );
     }
-    if (mimeType === 'video/mp4' || mimeType === 'video/3gpp' || mimeType === 'video/quicktime') {
+    if (
+      mimeType === 'video/mp4' ||
+      mimeType === 'video/x-m4v' ||
+      mimeType === 'video/3gpp' ||
+      mimeType === 'video/3gp' ||
+      mimeType === 'video/quicktime'
+    ) {
       const boxType = header.slice(4, 8).toString('ascii');
       return ['ftyp', 'moov', 'mdat', 'wide', 'free'].includes(boxType);
     }
@@ -129,7 +141,7 @@ function handleServerError(res, context, err) {
 const storage = multer.diskStorage({
   destination: (_req, _file, cb) => cb(null, UPLOAD_DIR),
   filename: (_req, file, cb) => {
-    const safeExt = ALLOWED_MIME_TO_EXT[(file.mimetype || '').toLowerCase()] || '.bin';
+    const safeExt = ALLOWED_MIME_TO_EXT[normalizeMimeType(file.mimetype)] || '.bin';
     const id = `med_${Date.now()}_${crypto.randomBytes(6).toString('hex')}`;
     cb(null, `${id}${safeExt}`);
   },
@@ -139,7 +151,7 @@ const upload = multer({
   storage,
   limits: { fileSize: 50 * 1024 * 1024 }, // 50 MB
   fileFilter: (_req, file, cb) => {
-    const normalizedMime = (file.mimetype || '').toLowerCase();
+    const normalizedMime = normalizeMimeType(file.mimetype);
     if (Object.prototype.hasOwnProperty.call(ALLOWED_MIME_TO_EXT, normalizedMime)) {
       cb(null, true);
     } else {
@@ -169,7 +181,7 @@ app.post('/api/media/upload', requireAuth, (req, res) => {
       return res.status(400).json({ error: 'Ficheiro (campo "file") é obrigatório.' });
     }
 
-    const mimeType = (req.file.mimetype || '').toLowerCase();
+    const mimeType = normalizeMimeType(req.file.mimetype);
     if (!hasValidMediaSignature(req.file.path, mimeType)) {
       try {
         fs.unlinkSync(req.file.path);
@@ -233,9 +245,10 @@ app.get('/api/media/files/:id', async (req, res) => {
     if (range) {
       const parts = range.replace(/bytes=/, '').split('-');
       const start = parseInt(parts[0], 10);
-      const end = parts[1] ? parseInt(parts[1], 10) : fileSize - 1;
+      const parsedEnd = parts[1] ? parseInt(parts[1], 10) : fileSize - 1;
+      const end = Number.isNaN(parsedEnd) ? fileSize - 1 : Math.min(parsedEnd, fileSize - 1);
 
-      if (Number.isNaN(start) || start >= fileSize || end >= fileSize || start > end) {
+      if (Number.isNaN(start) || start < 0 || start >= fileSize || start > end) {
         res.status(416).setHeader('Content-Range', `bytes */${fileSize}`);
         return res.end();
       }

@@ -1,5 +1,7 @@
 package com.example.feed
 
+import android.util.Log
+import android.view.LayoutInflater
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import androidx.compose.animation.AnimatedVisibility
@@ -56,7 +58,10 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
@@ -130,11 +135,14 @@ fun CookTokFeedPage(
         }
     }
 
-    // Quando regressa a uma página, limpa pausa e estado de primeiro frame
+    // Quando sai/regressa a uma página, limpa pausa, erro transitório e estado de primeiro frame
     LaunchedEffect(isCurrentPage) {
         if (!isCurrentPage) {
             isVideoPaused = false
             firstFrameRendered = false
+        } else if (videoFailed) {
+            videoFailed = false
+            retryCounter += 1
         }
     }
 
@@ -172,15 +180,25 @@ fun CookTokFeedPage(
             )
         }
 
-        // 2. Camada de Vídeo real via Media3 ExoPlayer (apenas quando a página estabiliza)
-        if (hasActiveVideo) {
+        // 2. Camada de Vídeo real via Media3 ExoPlayer com TextureView (compatível com alpha/VerticalPager)
+        if (hasActiveVideo && videoUrl != null) {
             val exoPlayer = remember(videoUrl, retryCounter) {
-                ExoPlayer.Builder(context).build().apply {
-                    setMediaItem(MediaItem.fromUri(videoUrl!!))
-                    repeatMode = Player.REPEAT_MODE_ONE
-                    playWhenReady = true
-                    prepare()
-                }
+                val httpFactory = DefaultHttpDataSource.Factory()
+                    .setAllowCrossProtocolRedirects(true)
+                    .setConnectTimeoutMs(10_000)
+                    .setReadTimeoutMs(15_000)
+                    .setUserAgent("CookTok-Android/1.0")
+                val dataSourceFactory = DefaultDataSource.Factory(context, httpFactory)
+
+                ExoPlayer.Builder(context)
+                    .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
+                    .build()
+                    .apply {
+                        setMediaItem(MediaItem.fromUri(videoUrl))
+                        repeatMode = Player.REPEAT_MODE_ONE
+                        playWhenReady = true
+                        prepare()
+                    }
             }
 
             DisposableEffect(exoPlayer, lifecycleOwner) {
@@ -190,6 +208,11 @@ fun CookTokFeedPage(
                     }
 
                     override fun onPlayerError(error: PlaybackException) {
+                        Log.e(
+                            "CookTokPlayer",
+                            "Falha a reproduzir vídeo (${item.recipe.id}): $videoUrl -> ${error.errorCodeName}: ${error.message}",
+                            error
+                        )
                         videoFailed = true
                         firstFrameRendered = false
                     }
@@ -223,7 +246,11 @@ fun CookTokFeedPage(
 
             AndroidView(
                 factory = { ctx ->
-                    PlayerView(ctx).apply {
+                    (LayoutInflater.from(ctx).inflate(
+                        R.layout.cooktok_player_view,
+                        null,
+                        false
+                    ) as PlayerView).apply {
                         player = exoPlayer
                         useController = false
                         setKeepContentOnPlayerReset(true)
@@ -244,6 +271,17 @@ fun CookTokFeedPage(
                     .fillMaxSize()
                     .alpha(videoAlpha)
             )
+
+            // Indicador discreto enquanto um post só de vídeo faz buffer do primeiro frame
+            if (!firstFrameRendered && photoUrl.isNullOrBlank()) {
+                CircularProgressIndicator(
+                    color = FeedEmerald,
+                    strokeWidth = 3.dp,
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .size(36.dp)
+                )
+            }
         }
 
         // 3. Gradiente inferior cinematográfico para legibilidade sem escurecer o prato

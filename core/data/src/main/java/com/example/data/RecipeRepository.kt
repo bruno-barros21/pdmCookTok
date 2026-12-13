@@ -1,7 +1,11 @@
 package com.example.data
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
+import android.util.Log
+import java.io.ByteArrayOutputStream
 import com.example.database.RecipeDao
 import com.example.database.RecipeEntity
 import com.example.database.toDomain
@@ -159,16 +163,45 @@ class OfflineFirstRecipeRepository @Inject constructor(
     ): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
             val uri = Uri.parse(uriString)
-            val mimeType = context.contentResolver.getType(uri)
-                ?: if (isVideo) "video/mp4" else "image/jpeg"
-            val ext = when {
-                mimeType.contains("png") -> ".png"
-                mimeType.contains("webp") -> ".webp"
-                isVideo -> ".mp4"
-                else -> ".jpg"
+            val rawMime = context.contentResolver.getType(uri)
+                ?.substringBefore(';')
+                ?.trim()
+                ?.lowercase()
+
+            var mimeType = when {
+                isVideo && rawMime in setOf("video/mp4", "video/3gpp", "video/3gp", "video/quicktime", "video/webm", "video/x-m4v") ->
+                    rawMime!!
+                isVideo -> "video/mp4"
+                rawMime in setOf("image/jpeg", "image/jpg", "image/png", "image/webp") ->
+                    rawMime!!
+                else -> "image/jpeg"
             }
-            val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+
+            var bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
                 ?: throw IllegalStateException("Não foi possível ler o ficheiro selecionado.")
+
+            // Se a foto veio num formato não suportado diretamente (ex.: HEIC/HEIF), converte para JPEG
+            if (!isVideo && rawMime != null && rawMime !in setOf("image/jpeg", "image/jpg", "image/png", "image/webp")) {
+                val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                if (decoded != null) {
+                    val out = ByteArrayOutputStream()
+                    decoded.compress(Bitmap.CompressFormat.JPEG, 88, out)
+                    decoded.recycle()
+                    bytes = out.toByteArray()
+                    mimeType = "image/jpeg"
+                }
+            }
+
+            val ext = when (mimeType) {
+                "image/png" -> ".png"
+                "image/webp" -> ".webp"
+                "video/3gpp", "video/3gp" -> ".3gp"
+                "video/quicktime" -> ".mov"
+                "video/webm" -> ".webm"
+                "video/mp4", "video/x-m4v" -> ".mp4"
+                else -> if (isVideo) ".mp4" else ".jpg"
+            }
+
             val fileName = "cooktok_${System.currentTimeMillis()}$ext"
             val uploaded = MediaPartFactory.uploadMediaBytes(
                 api = cookTokApi,
@@ -178,6 +211,8 @@ class OfflineFirstRecipeRepository @Inject constructor(
                 ownerId = ownerId
             )
             NetworkConfig.resolveMediaUrl(uploaded.url) ?: uploaded.url
+        }.onFailure { err ->
+            Log.e("CookTokUpload", "Falha no upload de media (isVideo=$isVideo, uri=$uriString): ${err.message}", err)
         }
     }
 
@@ -227,7 +262,7 @@ class OfflineFirstRecipeRepository @Inject constructor(
             authorId = "user_1",
             authorName = "Chef Bruno",
             authorUsername = "chef_bruno",
-            videoUrl = "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4",
+            videoUrl = "https://assets.mixkit.co/videos/47555/47555-720.mp4",
             photoUrl = "https://images.unsplash.com/photo-1551504734-5ee1c4a1479b?w=900",
             ingredients = listOf(
                 Ingredient("ing_t1", "Carne Picada", "350", "g"),
@@ -261,7 +296,7 @@ class OfflineFirstRecipeRepository @Inject constructor(
             authorId = "user_1",
             authorName = "Chef Bruno",
             authorUsername = "chef_bruno",
-            videoUrl = "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerEscapes.mp4",
+            videoUrl = "https://assets.mixkit.co/videos/49231/49231-720.mp4",
             photoUrl = "https://images.unsplash.com/photo-1604908176997-125f25cc6f3d?w=900",
             ingredients = listOf(
                 Ingredient("ing_1", "Frango", "300", "g"),
@@ -296,7 +331,7 @@ class OfflineFirstRecipeRepository @Inject constructor(
             authorId = "user_2",
             authorName = "Maria Silva",
             authorUsername = "maria_cook",
-            videoUrl = "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerFun.mp4",
+            videoUrl = "https://assets.mixkit.co/videos/16589/16589-720.mp4",
             photoUrl = "https://images.unsplash.com/photo-1612874742237-6526221588e3?w=900",
             ingredients = listOf(
                 Ingredient("ing_5", "Massa", "250", "g"),
@@ -331,7 +366,7 @@ class OfflineFirstRecipeRepository @Inject constructor(
             authorId = "user_3",
             authorName = "Tiago Mendes",
             authorUsername = "chef_tiago",
-            videoUrl = "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerJoyrides.mp4",
+            videoUrl = "https://assets.mixkit.co/videos/42909/42909-720.mp4",
             photoUrl = "https://images.unsplash.com/photo-1555939594-58d7cb561ad1?w=900",
             ingredients = listOf(
                 Ingredient("ing_9", "Bacalhau", "400", "g"),
@@ -367,7 +402,7 @@ class OfflineFirstRecipeRepository @Inject constructor(
             authorId = "user_4",
             authorName = "Inês Costa",
             authorUsername = "ines_pastelaria",
-            videoUrl = null,
+            videoUrl = "https://assets.mixkit.co/videos/46770/46770-720.mp4",
             photoUrl = "https://images.unsplash.com/photo-1541783245831-57d6fb0926d3?w=900",
             ingredients = listOf(
                 Ingredient("ing_14", "Chocolate", "200", "g"),
