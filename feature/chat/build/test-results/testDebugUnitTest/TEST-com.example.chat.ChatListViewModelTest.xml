@@ -1,7 +1,0 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<testsuite name="com.example.chat.ChatListViewModelTest" tests="1" skipped="0" failures="0" errors="0" timestamp="2026-12-13T10:32:57.411Z" hostname="BRUNOBARROS" time="0.798">
-  <properties/>
-  <testcase name="refreshConversations_groupsByPeerSortsLatestAndCountsUnread" classname="com.example.chat.ChatListViewModelTest" time="0.773"/>
-  <system-out><![CDATA[]]></system-out>
-  <system-err><![CDATA[]]></system-err>
-</testsuite>

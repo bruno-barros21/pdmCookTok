@@ -1,8 +1,12 @@
 package com.example.data
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
+import android.util.Log
 import com.example.model.User
+import java.io.ByteArrayOutputStream
 import com.example.network.AuthRequestDto
 import com.example.network.CookTokApi
 import com.example.network.FollowRequestDto
@@ -120,14 +124,36 @@ class NetworkUserRepository @Inject constructor(
         withContext(Dispatchers.IO) {
             runCatching {
                 val uri = Uri.parse(uriString)
-                val mimeType = context.contentResolver.getType(uri) ?: "image/jpeg"
-                val ext = when {
-                    mimeType.contains("png") -> ".png"
-                    mimeType.contains("webp") -> ".webp"
+                val rawMime = context.contentResolver.getType(uri)
+                    ?.substringBefore(';')
+                    ?.trim()
+                    ?.lowercase()
+
+                var mimeType = when (rawMime) {
+                    "image/jpeg", "image/jpg", "image/png", "image/webp" -> rawMime
+                    else -> "image/jpeg"
+                }
+
+                var bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                    ?: throw IllegalStateException("Não foi possível ler a imagem selecionada.")
+
+                // Converte formatos não suportados diretamente (ex.: HEIC/HEIF em telemóveis físicos) para JPEG
+                if (rawMime != null && rawMime !in setOf("image/jpeg", "image/jpg", "image/png", "image/webp")) {
+                    val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                    if (decoded != null) {
+                        val out = ByteArrayOutputStream()
+                        decoded.compress(Bitmap.CompressFormat.JPEG, 88, out)
+                        decoded.recycle()
+                        bytes = out.toByteArray()
+                        mimeType = "image/jpeg"
+                    }
+                }
+
+                val ext = when (mimeType) {
+                    "image/png" -> ".png"
+                    "image/webp" -> ".webp"
                     else -> ".jpg"
                 }
-                val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-                    ?: throw IllegalStateException("Não foi possível ler a imagem selecionada.")
                 val fileName = "avatar_${userId}_${System.currentTimeMillis()}$ext"
                 val uploaded = MediaPartFactory.uploadMediaBytes(
                     api = cookTokApi,
@@ -137,6 +163,8 @@ class NetworkUserRepository @Inject constructor(
                     ownerId = userId
                 )
                 NetworkConfig.resolveMediaUrl(uploaded.url) ?: uploaded.url
+            }.onFailure { err ->
+                Log.e("CookTokUpload", "Falha no upload de foto de perfil (uri=$uriString): ${err.message}", err)
             }
         }
 
