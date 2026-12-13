@@ -49,18 +49,27 @@ Verificar saúde dos 4 serviços via API Gateway (`:8080`):
 - `http://localhost:8080/api/social/health`
 - `http://localhost:8080/api/media/health`
 
-### 3. Compilar, Testar e Executar a App Android
-```bash
-./gradlew testDebugUnitTest :app:assembleDebug
-```
-Abrir o projeto no **Android Studio** e executar num emulador Android (recomendado **Android 14 / API 34** ou **Android 12–16**, `minSdk = 26`).
+### 3. População das Bases de Dados (Seed Data)
+As 4 bases de dados PostgreSQL isoladas são **populadas automaticamente no primeiro arranque** através dos ficheiros `init.sql` montados em `/docker-entrypoint-initdb.d/init.sql` (`user-service/init.sql`, `recipe-service/init.sql`, `social-service/init.sql` e `media-service/init.sql`). No arranque do `user-service`, as palavras-passe iniciais são automaticamente convertidas para *hash* `scrypt`.
 
-### Contas de Demonstração (Seed Data)
+Para limpar os volumes e **repopular todas as bases de dados de raiz** (por exemplo, após testes):
+```bash
+docker compose down -v
+docker compose up -d --build
+```
+
+#### Contas de Demonstração (Seed Data)
 Todas as contas iniciais usam a password **`123456`**:
 - `@chef_bruno` (`user_1`) — amigo mútuo de `@maria_cook`
 - `@maria_cook` (`user_2`) — amiga mútua de `@chef_bruno`
 - `@chef_tiago` (`user_3`)
 - `@ines_pastelaria` (`user_4`)
+
+### 4. Compilar, Testar e Executar a App Android
+```bash
+./gradlew testDebugUnitTest :app:assembleDebug
+```
+Abrir o projeto no **Android Studio** e executar num emulador Android (recomendado **Android 14 / API 34** ou **Android 12–16**, `minSdk = 26`).
 
 ---
 
